@@ -1,0 +1,261 @@
+// Controller: connects chat → brain → actions, runs one task at a time, and keeps the bot
+// "alive" like a normal member when idle (looks at people, wanders, keeps stock of blocks).
+const fs = require('fs')
+const path = require('path')
+const { Vec3 } = require('vec3')
+const Builder = require('./builder')
+const Gatherer = require('./gatherer')
+const Brain = require('./brain')
+const log = require('./log')
+
+class Controller {
+  constructor (bot, cfg) {
+    this.bot = bot
+    this.cfg = cfg
+    this.builder = new Builder(bot)
+    this.gatherer = new Gatherer(bot)
+    this.brain = new Brain(cfg)
+    this.task = null // { name, signal, promise }
+    this.lastSeen = new Map()
+    this.statePath = path.join(cfg.dataFolder, 'state.json')
+    this.saved = this.load()
+    this.cooldown = new Map()
+    this.thinking = Promise.resolve()
+
+    bot.on('chat', (c) => this.onChat(c))
+    bot.on('spawn', () => this.onSpawn())
+    bot.on('death', () => { this.stopTask(); })
+    bot.on('respawn', () => setTimeout(() => this.bot.chat('Mar gaya yaar 😵 wapas aa gaya.'), 1500))
+  }
+
+  load () {
+    try { return JSON.parse(fs.readFileSync(this.statePath, 'utf8')) } catch (e) { return {} }
+  }
+
+  save () {
+    try { fs.mkdirSync(this.cfg.dataFolder, { recursive: true }); fs.writeFileSync(this.statePath, JSON.stringify(this.saved, null, 2)) } catch (e) {}
+  }
+
+  onSpawn () {
+    clearInterval(this.idleTimer)
+    this.idleTimer = setInterval(() => this.idleTick().catch(e => log.debug('idle', e.message)), 1000)
+    if (this.cfg.greet) setTimeout(() => this.bot.chat(this.cfg.greet), 4000)
+  }
+
+  shutdown () { clearInterval(this.idleTimer); this.stopTask() }
+
+  state () {
+    const b = this.bot
+    return {
+      position: b.pos ? b.pos.floored().toString() : null,
+      health: b.health,
+      gamemode: b.gamemode,
+      inventory: b.inventorySummary(),
+      currentTask: this.task ? this.task.name : 'idle',
+      nearbyPlayers: [...b.players.values()].filter(p => p.pos.distanceTo(b.pos) < 40).map(p => `${p.username} (${Math.round(p.pos.distanceTo(b.pos))}m)`),
+      online: b.onlinePlayers(),
+      home: this.saved.home || null
+    }
+  }
+
+  shouldRespond (username, message, whisper) {
+    if (whisper) return true
+    const m = message.toLowerCase()
+    const name = this.cfg.username.toLowerCase()
+    if (m.includes(name) || m.includes('@' + name)) return true
+    for (const n of this.cfg.nicknames) if (n && m.includes(n)) return true
+    if (this.cfg.chatMode === 'all') return true
+    // talking to us if we're the only other person around
+    if (this.bot.onlinePlayers().length <= 1 && this.cfg.chatMode !== 'mention') return true
+    return false
+  }
+
+  onChat ({ username, message, whisper }) {
+    log.info(`<${username}> ${message}`)
+    if (this.cfg.ignore.includes(username.toLowerCase())) return
+    if (!this.shouldRespond(username, message, whisper)) return
+    const last = this.cooldown.get(username) || 0
+    if (Date.now() - last < 1500) return
+    this.cooldown.set(username, Date.now())
+    // process sequentially so replies stay in order
+    this.thinking = this.thinking.then(async () => {
+      const decision = await this.brain.think(username, message, this.state())
+      log.info('🧠', JSON.stringify(decision))
+      if (decision.say) this.bot.chat(decision.say)
+      await this.execute(decision.action, username)
+    }).catch(e => log.error('think/execute', e.stack))
+  }
+
+  stopTask () {
+    if (this.task) { this.task.signal.aborted = true; this.task = null }
+    this.bot.stopMoving()
+  }
+
+  startTask (name, fn) {
+    this.stopTask()
+    const signal = { aborted: false }
+    const task = { name, signal }
+    this.task = task
+    task.promise = (async () => {
+      try { await fn(signal) } catch (e) { log.error(`task ${name} failed`, e.stack) }
+      if (this.task === task) this.task = null
+      this.bot.stopMoving()
+    })()
+  }
+
+  async execute (action, requester) {
+    const b = this.bot
+    if (!action || action.type === 'none') return
+    const playerName = action.player || requester
+    switch (action.type) {
+      case 'stop': this.stopTask(); break
+      case 'follow': {
+        this.startTask('follow ' + playerName, async (signal) => {
+          while (!signal.aborted) {
+            const p = b.findPlayer(playerName)
+            if (!p) { await b.waitTicks(20); continue }
+            if (p.pos.distanceTo(b.pos) > 3) await b.goto(p.pos, 2.5, { signal, timeoutMs: 8000 })
+            else { b.lookAt(p.pos.offset(0, 1.6, 0)); await b.waitTicks(10) }
+          }
+        })
+        break
+      }
+      case 'come': {
+        const p = b.findPlayer(playerName)
+        if (!p) { b.chat(`${playerName} tu dikh nahi raha, coords bata.`); break }
+        this.startTask('come ' + playerName, async (signal) => {
+          const ok = await b.goto(p.pos, 2, { signal })
+          if (!ok) b.chat('Raasta nahi mil raha yaar, thoda paas aa.')
+        })
+        break
+      }
+      case 'goto': {
+        const t = new Vec3(+action.x, +action.y, +action.z)
+        if ([t.x, t.y, t.z].some(Number.isNaN)) break
+        this.startTask('goto ' + t, async (signal) => {
+          const ok = await b.goto(t, 1.5, { signal, timeoutMs: 180000 })
+          b.chat(ok ? 'Pahunch gaya!' : 'Wahan tak nahi pahunch paya.')
+        })
+        break
+      }
+      case 'build':
+      case 'build_custom': {
+        const structure = action.type === 'build_custom' ? 'custom' : String(action.structure || 'house').toLowerCase()
+        const params = { ...action }
+        // face the requester so the build appears in front of both of us
+        const p = b.findPlayer(requester)
+        if (p && p.pos.distanceTo(b.pos) < 30) b.lookAt(p.pos.offset(0, 1.6, 0))
+        this.startTask('build ' + (action.name || structure), async (signal) => {
+          if (p && p.pos.distanceTo(b.pos) > 6 && p.pos.distanceTo(b.pos) < 60) {
+            await b.goto(p.pos, 3, { signal, timeoutMs: 30000 })
+            b.yaw = p ? b.yaw : b.yaw
+          }
+          // check materials first; auto-gather if needed and allowed
+          await this.ensureMaterials(structure, params, signal)
+          if (signal.aborted) return
+          const res = await this.builder.build(structure, params, signal, (ev) => {
+            if (ev.stage === 'progress' && ev.placed % 40 === 0) b.chat(`Bana raha hu... ${ev.placed}/${ev.total}`)
+            if (ev.stage === 'out_of_blocks') b.chat(`Blocks khatam! ${ev.placed}/${ev.total} lag gaye. Mujhe blocks drop karo ya bolo "lakdi la".`)
+          })
+          if (res.reason === 'no_blocks') b.chat('Mere paas ek bhi block nahi hai 😅 kuch blocks drop karo ya bolo "lakdi la".')
+          else if (res.ok) b.chat(`Ho gaya! ${structure === 'custom' ? (action.name || 'build') : structure} ready ✅ (${res.placed} blocks)`)
+          else if (res.reason !== 'out_of_blocks') b.chat(`Build ${res.placed}/${res.total} pe ruka — kuch jagah block nahi lag paya.`)
+        })
+        break
+      }
+      case 'gather': {
+        const r = action.resource || 'wood'
+        const count = Math.min(+action.count || 32, 256)
+        this.startTask(`gather ${r}`, async (signal) => {
+          const res = await this.gatherer.gather(r, count, signal)
+          if (res.reason === 'need_tool') b.chat(`${r} ke liye pickaxe chahiye bhai. Ek pickaxe drop kar de.`)
+          else if (res.reason === 'unknown_resource') b.chat(`${r} kaise laau samajh nahi aaya.`)
+          else b.chat(res.ok ? `${res.got} ${r} le aaya ✅` : `Sirf ${res.got} ${r} mila, aas paas aur nahi hai.`)
+        })
+        break
+      }
+      case 'give': {
+        const p = b.findPlayer(playerName)
+        this.startTask('give ' + playerName, async (signal) => {
+          if (p) { await b.goto(p.pos, 2, { signal, timeoutMs: 30000 }); b.lookAt(p.pos.offset(0, 1.6, 0)) }
+          const item = String(action.item || 'all').toLowerCase().replace('minecraft:', '').replace(/\s+/g, '_')
+          if (item === 'all') {
+            for (let i = 0; i < 36; i++) if (b.inventory[i]) { await b.dropItem(b.itemName(b.inventory[i]), 64); await b.waitTicks(3) }
+          } else {
+            const ok = await b.dropItem(n => n === item || n.includes(item), +action.count || 64)
+            if (!ok) b.chat(`Mere paas ${item} nahi hai.`)
+          }
+        })
+        break
+      }
+      case 'sethome':
+        this.saved.home = { x: Math.floor(b.pos.x), y: Math.floor(b.pos.y), z: Math.floor(b.pos.z) }
+        this.save()
+        break
+      case 'home':
+        if (!this.saved.home) { b.chat('Home set nahi hai. Bolo "sethome".'); break }
+        this.startTask('home', async (signal) => { await b.goto(new Vec3(this.saved.home.x, this.saved.home.y, this.saved.home.z), 1.5, { signal, timeoutMs: 180000 }) })
+        break
+      case 'inventory': {
+        const inv = Object.entries(b.inventorySummary()).map(([k, v]) => `${k} x${v}`).join(', ')
+        b.chat(inv ? 'Mere paas: ' + inv.slice(0, 220) : 'Inventory khaali hai.')
+        break
+      }
+      default: log.debug('unknown action', action)
+    }
+  }
+
+  async ensureMaterials (structure, params, signal) {
+    const plan = Builder.Blueprints[structure]?.(params) || []
+    const have = Object.values(this.builder.placeableItems()).reduce((a, c) => a + c, 0)
+    const need = plan.length
+    if (have >= need || !this.cfg.autoGather) return
+    const missing = need - have
+    this.bot.chat(`${need} blocks chahiye, mere paas ${have} hai. Pehle ${missing} lakdi/blocks collect karta hu ⛏️`)
+    let res = await this.gatherer.gather('wood', missing, signal)
+    if (!res.ok && !signal.aborted) {
+      const left = missing - (res.got || 0)
+      const stone = await this.gatherer.gather('stone', left, signal)
+      if (!stone.ok && !signal.aborted) await this.gatherer.gather('dirt', left - (stone.got || 0), signal)
+    }
+  }
+
+  // ───────────── idle life: behave like an online member ─────────────
+  async idleTick () {
+    const b = this.bot
+    if (!b.spawned || b.dead || this.task) return
+    this._idle = (this._idle || 0) + 1
+    const near = b.nearestPlayer(12)
+    if (near) {
+      b.lookAt(near.pos.offset(0, 1.6, 0))
+      // greet players that just came close
+      const last = this.lastSeen.get(near.username) || 0
+      if (Date.now() - last > 20 * 60 * 1000 && this.cfg.greetPlayers) b.chat(`Hey ${near.username} 👋`)
+      this.lastSeen.set(near.username, Date.now())
+    } else if (this._idle % 25 === 0) {
+      // look around randomly
+      b.yaw += (Math.random() - 0.5) * 120
+      b.pitch = (Math.random() - 0.5) * 30
+    }
+    // small walk every ~90s so the server never marks us AFK and it looks alive
+    if (this._idle % 90 === 0 && !near) {
+      const home = this.saved.home ? new Vec3(this.saved.home.x, this.saved.home.y, this.saved.home.z) : null
+      const center = home && home.distanceTo(b.pos) < 64 ? home : b.pos
+      const t = center.offset((Math.random() - 0.5) * 10, 0, (Math.random() - 0.5) * 10)
+      const g = b.world.groundY(Math.floor(t.x), Math.floor(t.z), t.y + 4)
+      if (g !== null) this.startTask('wander', async (signal) => { await b.goto(new Vec3(t.x, g + 1, t.z), 1.5, { signal, timeoutMs: 15000 }) })
+    }
+    // stock up building material when nobody needs us (autonomous survival)
+    if (this.cfg.autoGather && this._idle % 600 === 0) {
+      const have = Object.values(this.builder.placeableItems()).reduce((a, c) => a + c, 0)
+      if (have < this.cfg.stockTarget) {
+        this.startTask('stock wood', async (signal) => {
+          await this.gatherer.gather('wood', Math.min(64, this.cfg.stockTarget - have), signal)
+          if (this.saved.home) await b.goto(new Vec3(this.saved.home.x, this.saved.home.y, this.saved.home.z), 2, { signal, timeoutMs: 60000 })
+        })
+      }
+    }
+  }
+}
+
+module.exports = Controller

@@ -1,0 +1,681 @@
+// Redmin core: a real Bedrock player client. No commands, no OP — it moves, mines and
+// places blocks through normal player packets, exactly like a phone/PC player.
+const EventEmitter = require('events')
+const { Vec3 } = require('vec3')
+const bedrock = require('bedrock-protocol')
+const World = require('./world')
+const Physics = require('./physics')
+const Pathfinder = require('./pathfinder')
+const log = require('./log')
+
+const EYE = 1.62
+const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+// face index: 0 down,1 up,2 north(-z),3 south(+z),4 west(-x),5 east(+x)
+const FACES = [
+  { v: new Vec3(0, -1, 0), f: 0 }, { v: new Vec3(0, 1, 0), f: 1 },
+  { v: new Vec3(0, 0, -1), f: 2 }, { v: new Vec3(0, 0, 1), f: 3 },
+  { v: new Vec3(-1, 0, 0), f: 4 }, { v: new Vec3(1, 0, 0), f: 5 }
+]
+const AIR_ITEM = { network_id: 0 }
+
+class Bot extends EventEmitter {
+  constructor (cfg) {
+    super()
+    this.cfg = cfg
+    this.version = cfg.version
+    this.registry = require('prismarine-registry')('bedrock_' + cfg.version)
+    this.world = new World(this.registry)
+    this.physics = new Physics(this.world)
+    this.pathfinder = new Pathfinder(this.world)
+    this.reset()
+  }
+
+  reset () {
+    this.pos = null // feet
+    this.yaw = 0; this.pitch = 0
+    this.runtimeId = 0n
+    this.tickCount = 0n
+    this.spawned = false
+    this.dead = false
+    this.health = 20
+    this.players = new Map() // runtimeId(string) -> {username, pos}
+    this.playerList = new Map() // uuid -> username
+    this.items = new Map() // dropped item entities
+    this.inventory = new Array(36).fill(null)
+    this.selectedSlot = 0
+    this.controls = { forward: false, jump: false, sprint: false }
+    this.pendingBlockActions = []
+    this.requestId = -1
+    this.gamemode = 'survival'
+    this.dimension = 0
+    this.hashes = false
+    this.lastCorrection = 0
+  }
+
+  // ───────────────────────── connection ─────────────────────────
+  connect () {
+    const c = this.cfg
+    log.info(`Connecting to ${c.host}:${c.port} as ${c.username} (v${c.version})`)
+    this.client = bedrock.createClient({
+      host: c.host,
+      port: c.port,
+      username: c.username,
+      offline: c.offline,
+      version: c.version,
+      profilesFolder: c.authFolder,
+      raknetBackend: c.raknetBackend,
+      skipPing: true,
+      viewDistance: 6,
+      conLog: (...a) => log.debug(...a),
+      onMsaCode: (data) => {
+        log.warn('════════════════════════════════════════════════════')
+        log.warn(` BOT LOGIN: open ${data.verification_uri} and enter code: ${data.user_code}`)
+        log.warn(' (Bot ke Microsoft/Xbox account se login karo — sirf pehli baar)')
+        log.warn('════════════════════════════════════════════════════')
+        this.emit('msa_code', data)
+      }
+    })
+    const cl = this.client
+    cl.on('start_game', p => this.onStartGame(p))
+    cl.on('item_registry', p => this.onItemRegistry(p))
+    cl.on('spawn', () => this.onSpawn())
+    cl.on('level_chunk', p => this.onLevelChunk(p).catch(e => log.debug('chunk err', e.message)))
+    cl.on('subchunk', p => this.onSubChunk(p).catch(e => log.debug('subchunk err', e.message)))
+    cl.on('update_block', p => { if (p.layer === 0) this.world.setBlockByRuntimeId(new Vec3(p.position.x, p.position.y, p.position.z), p.block_runtime_id) })
+    cl.on('move_player', p => this.onMovePlayer(p))
+    cl.on('correct_player_move_prediction', p => {
+      if (p.prediction_type !== 'player') return
+      this.pos = new Vec3(p.position.x, p.position.y - EYE, p.position.z)
+      this.physics.vel.set(p.delta.x, p.delta.y, p.delta.z)
+      this.lastCorrection = Date.now()
+    })
+    cl.on('add_player', p => {
+      this.players.set(String(p.runtime_id), { username: p.username, pos: new Vec3(p.position.x, p.position.y - EYE, p.position.z), runtimeId: p.runtime_id })
+    })
+    cl.on('move_entity_delta', p => {
+      const pl = this.players.get(String(p.runtime_entity_id))
+      if (!pl) return
+      if (p.x !== undefined) pl.pos.x = p.x
+      if (p.y !== undefined) pl.pos.y = p.y - EYE
+      if (p.z !== undefined) pl.pos.z = p.z
+    })
+    cl.on('remove_entity', p => { this.players.delete(String(p.entity_id_self)); this.items.delete(String(p.entity_id_self)) })
+    cl.on('add_item_entity', p => {
+      const id = String(p.runtime_entity_id)
+      const it = this.registry.items[p.item.network_id]
+      this.items.set(String(p.entity_id_self), { id, name: it ? it.name : '?', pos: new Vec3(p.position.x, p.position.y, p.position.z) })
+    })
+    cl.on('player_list', p => {
+      const r = p.records
+      if (r.type === 'add') for (const e of r.records) this.playerList.set(e.uuid, e.username)
+      else for (const e of r.records) this.playerList.delete(e.uuid)
+    })
+    cl.on('text', p => this.onText(p))
+    cl.on('inventory_content', p => {
+      if (p.window_id !== 'inventory') return
+      p.input.forEach((it, i) => { if (i < 36) this.inventory[i] = it.network_id ? it : null })
+      this.emit('inventory')
+    })
+    cl.on('inventory_slot', p => {
+      if (p.window_id !== 'inventory' || p.slot >= 36) return
+      this.inventory[p.slot] = p.item.network_id ? p.item : null
+      this.emit('inventory')
+    })
+    cl.on('item_stack_response', p => {
+      for (const r of p.responses) {
+        if (r.status !== 'ok') { log.debug('item_stack_request rejected', r.request_id); continue }
+        for (const c of r.containers || []) {
+          for (const s of c.slots) {
+            const idx = s.slot
+            const ct = c.slot_type.container_id
+            if ((ct === 'hotbar' || ct === 'inventory' || ct === 'hotbar_and_inventory') && this.inventory[idx]) {
+              if (s.count === 0) this.inventory[idx] = null
+              else { this.inventory[idx].count = s.count; if (s.item_stack_id !== undefined) this.inventory[idx].stack_id = s.item_stack_id }
+            }
+          }
+        }
+      }
+    })
+    cl.on('mob_equipment', p => {
+      if (BigInt(p.runtime_entity_id) === BigInt(this.runtimeId)) this.selectedSlot = p.selected_slot
+    })
+    cl.on('set_health', p => {
+      this.health = p.health
+      if (p.health <= 0) this.onDeath()
+    })
+    cl.on('respawn', p => this.onRespawn(p))
+    cl.on('set_player_game_type', p => { this.gamemode = p.gamemode })
+    cl.on('change_dimension', p => {
+      this.dimension = p.dimension
+      this.world.setDimension(p.dimension)
+      this.pos = new Vec3(p.position.x, p.position.y - EYE, p.position.z)
+      setTimeout(() => this.queueAction('dimension_change_ack'), 500)
+    })
+    cl.on('network_chunk_publisher_update', p => {
+      this.world.unloadFar(p.coordinates.x >> 4, p.coordinates.z >> 4, (p.radius >> 4) + 3)
+    })
+    cl.on('kick', p => { log.warn('Kicked:', JSON.stringify(p.message || p)); })
+    cl.on('disconnect', p => { log.warn('Disconnected:', p.message || JSON.stringify(p)) })
+    cl.on('close', (reason) => this.onClose(reason))
+    cl.on('error', e => { log.error('Client error:', e.message || e); this.onClose('error') })
+  }
+
+  onClose (reason) {
+    if (this.closed) return
+    this.closed = true
+    clearInterval(this.tickTimer)
+    this.spawned = false
+    log.warn('Connection closed', reason || '')
+    this.emit('end', reason)
+  }
+
+  quit () {
+    try { this.client?.disconnect('bye') } catch (e) {}
+    this.onClose('quit')
+  }
+
+  // ───────────────────────── world/game events ─────────────────────────
+  onStartGame (p) {
+    this.runtimeId = p.runtime_entity_id
+    this.pos = new Vec3(p.player_position.x, p.player_position.y - EYE, p.player_position.z)
+    this.pitch = p.rotation?.x || 0
+    this.yaw = p.rotation?.z || 0
+    this.dimension = p.dimension === 'overworld' ? 0 : p.dimension === 'nether' ? 1 : p.dimension === 'the_end' ? 2 : Number(p.dimension) || 0
+    this.world.setDimension(this.dimension)
+    this.gamemode = p.player_gamemode
+    this.hashes = !!p.block_network_ids_are_hashes
+    this.tickCount = BigInt(p.current_tick || 0)
+    // keep current item palette until item_registry arrives (newer versions send items separately)
+    const items = (p.itemstates && p.itemstates.length) ? p.itemstates : this.registry.itemsArray.map(i => ({ name: 'minecraft:' + i.name, runtime_id: i.id }))
+    this.registry.handleStartGame({ itemstates: items, block_network_ids_are_hashes: this.hashes })
+    this.world.resetRuntimeCache()
+    log.info(`start_game: pos ${this.pos.floored()} dim ${this.dimension} mode ${this.gamemode}`)
+  }
+
+  onItemRegistry (p) {
+    this.registry.handleStartGame({ itemstates: p.itemstates, block_network_ids_are_hashes: this.hashes })
+    this.world.resetRuntimeCache()
+    log.debug('item registry loaded:', p.itemstates.length)
+  }
+
+  onSpawn () {
+    this.spawned = true
+    this.closed = false
+    log.info('✅ Spawned in the world!')
+    clearInterval(this.tickTimer)
+    this.tickTimer = setInterval(() => { try { this.tick() } catch (e) { log.error('tick', e.stack) } }, 50)
+    this.emit('spawn')
+  }
+
+  async onLevelChunk (p) {
+    const col = this.world.newColumn(p.x, p.z)
+    const count = p.sub_chunk_count
+    if (count === -1 || count === -2) {
+      try { await col.networkDecodeNoCache(p.payload, count) } catch (e) {}
+      const total = count === -2 ? p.highest_subchunk_count : (this.world.maxY - this.world.minY) >> 4
+      const minCY = this.world.minY >> 4
+      const requests = []
+      for (let i = 0; i < total; i++) requests.push({ x: 0, y: minCY + i, z: 0 })
+      if (requests.length) {
+        this.client.queue('subchunk_request', { dimension: this.dimension, origin: { x: p.x, y: 0, z: p.z }, requests })
+      }
+    } else {
+      await col.networkDecodeNoCache(p.payload, count)
+    }
+  }
+
+  async onSubChunk (p) {
+    for (const e of p.entries) {
+      const cx = p.origin.x + e.dx; const cy = p.origin.y + e.dy; const cz = p.origin.z + e.dz
+      const col = this.world.getColumn(cx, cz)
+      if (!col) continue
+      if (e.result === 'success' && e.payload) {
+        try { await col.networkDecodeSubChunkNoCache(cy, e.payload) } catch (err) { log.debug('decode sub', err.message) }
+      }
+    }
+  }
+
+  onMovePlayer (p) {
+    if (BigInt(p.runtime_id) === BigInt(this.runtimeId)) {
+      this.pos = new Vec3(p.position.x, p.position.y - EYE, p.position.z)
+      this.physics.vel.set(0, 0, 0)
+      if (p.mode === 'teleport' || p.mode === 'reset') this.queueAction('handled_teleport')
+      return
+    }
+    const pl = this.players.get(String(p.runtime_id))
+    if (pl) pl.pos = new Vec3(p.position.x, p.position.y - EYE, p.position.z)
+  }
+
+  onText (p) {
+    if (p.type === 'chat' || p.type === 'whisper') {
+      if (!p.source_name || p.source_name === this.cfg.username) return
+      this.emit('chat', { username: p.source_name, message: p.message, whisper: p.type === 'whisper' })
+    } else if (p.type === 'translation' && /death|chat.type/.test(p.message || '')) {
+      this.emit('system', { message: p.message, params: p.parameters })
+    }
+  }
+
+  onDeath () {
+    if (this.dead) return
+    this.dead = true
+    this.stopMoving()
+    log.warn('💀 Bot died. Respawning...')
+    this.emit('death')
+    setTimeout(() => {
+      this.client.queue('respawn', { position: { x: 0, y: 0, z: 0 }, state: 2, runtime_entity_id: this.runtimeId })
+      this.client.queue('player_action', { runtime_entity_id: this.runtimeId, action: 'respawn', position: { x: 0, y: 0, z: 0 }, result_position: { x: 0, y: 0, z: 0 }, face: -1 })
+    }, 2000)
+  }
+
+  onRespawn (p) {
+    if (p.state === 0 && this.dead) {
+      this.client.queue('respawn', { position: { x: 0, y: 0, z: 0 }, state: 2, runtime_entity_id: this.runtimeId })
+    }
+    if (p.state === 1) {
+      this.pos = new Vec3(p.position.x, p.position.y - EYE, p.position.z)
+      this.physics.vel.set(0, 0, 0)
+      if (this.dead) { this.dead = false; this.health = 20; log.info('Respawned at', this.pos.floored()); this.emit('respawn') }
+    }
+  }
+
+  // ───────────────────────── tick / movement ─────────────────────────
+  queueAction (action, position = { x: 0, y: 0, z: 0 }, face = 0) {
+    this.pendingBlockActions.push({ action, position, face })
+  }
+
+  tick () {
+    if (!this.spawned || !this.pos || this.closed) return
+    this.tickCount++
+    const before = this.pos.clone()
+    const loaded = this.world.isLoaded(this.pos)
+    if (!this.dead && loaded) {
+      this.pos = this.physics.step(this.pos, { ...this.controls, yaw: this.yaw })
+    }
+    this.emit('physicsTick')
+    const delta = this.pos.minus(before)
+    const input = []
+    if (this.controls.forward) input.push('up')
+    if (this.controls.jump) input.push('jumping', 'jump_down', 'want_up', 'jump_current_raw')
+    if (this.controls.jump && !this._wasJump) input.push('start_jumping', 'jump_pressed_raw')
+    if (!this.controls.jump && this._wasJump) input.push('jump_released_raw')
+    if (this.controls.sprint && this.controls.forward) input.push('sprinting', 'sprint_down')
+    if (this.physics.horizontalCollision) input.push('horizontal_collision')
+    this._wasJump = this.controls.jump
+    const blockActions = this.pendingBlockActions.splice(0)
+    if (blockActions.length) input.push('block_action')
+    const mv = { x: 0, z: this.controls.forward ? 1 : 0 }
+    const yr = this.yaw * Math.PI / 180; const pr = this.pitch * Math.PI / 180
+    const packet = {
+      pitch: this.pitch,
+      yaw: this.yaw,
+      position: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z },
+      move_vector: mv,
+      head_yaw: this.yaw,
+      input_data: input,
+      input_mode: 'mouse',
+      play_mode: 'normal',
+      interaction_model: 'crosshair',
+      interact_rotation: { x: this.pitch, z: this.yaw },
+      tick: this.tickCount,
+      delta: { x: delta.x, y: delta.y, z: delta.z },
+      transaction: undefined,
+      item_stack_request: undefined,
+      block_action: blockActions.length ? blockActions : undefined,
+      vehicle_rotation: undefined,
+      predicted_vehicle: undefined,
+      analogue_move_vector: mv,
+      camera_orientation: { x: -Math.sin(yr) * Math.cos(pr), y: -Math.sin(pr), z: Math.cos(yr) * Math.cos(pr) },
+      raw_move_vector: mv
+    }
+    this.client.write('player_auth_input', packet)
+  }
+
+  lookAt (target) {
+    const eye = this.pos.offset(0, EYE, 0)
+    const dx = target.x - eye.x; const dy = target.y - eye.y; const dz = target.z - eye.z
+    this.yaw = -Math.atan2(dx, dz) * 180 / Math.PI
+    this.pitch = -Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)) * 180 / Math.PI
+  }
+
+  stopMoving () {
+    this.controls.forward = false; this.controls.jump = false; this.controls.sprint = false
+  }
+
+  waitTicks (n) {
+    return new Promise(resolve => {
+      let c = 0
+      const fn = () => { if (++c >= n) { this.removeListener('physicsTick', fn); resolve() } }
+      this.on('physicsTick', fn)
+    })
+  }
+
+  // Walk to a block position using A*. Returns true if reached within range.
+  async goto (target, range = 1.5, opts = {}) {
+    const signal = opts.signal || { aborted: false }
+    const timeout = Date.now() + (opts.timeoutMs || 90000)
+    let attempts = 0
+    while (!signal.aborted && Date.now() < timeout && attempts < 6) {
+      if (!this.pos) return false
+      if (this.pos.distanceTo(target) <= range + 0.3) { this.stopMoving(); await this.land(); return true }
+      attempts++
+      const res = this.pathfinder.find(this.pos, target, Math.max(range - 0.5, 0.5))
+      if (!res.path || res.path.length < 2) {
+        // fallback: walk straight towards it
+        await this.walkStraight(target, range, signal, 60)
+        continue
+      }
+      const ok = await this.followPath(res.path, signal)
+      if (ok && res.complete) { this.stopMoving(); await this.land(); return this.pos.distanceTo(target) <= range + 1.2 }
+    }
+    this.stopMoving()
+    return !!(this.pos && this.pos.distanceTo(target) <= range + 1.2)
+  }
+
+  async land () {
+    for (let i = 0; i < 20 && !this.physics.onGround && !this.physics.inWater; i++) await this.waitTicks(1)
+  }
+
+  async followPath (path, signal) {
+    let stuck = 0; let lastPos = this.pos.clone()
+    for (let i = 1; i < path.length; i++) {
+      const node = path[i]
+      const center = new Vec3(node.x + 0.5, node.y, node.z + 0.5)
+      let ticks = 0
+      while (!signal.aborted) {
+        const flat = new Vec3(center.x - this.pos.x, 0, center.z - this.pos.z)
+        const dist = flat.norm()
+        if (dist < 0.3 && Math.abs(this.pos.y - node.y) < 1.1) break
+        this.yaw = -Math.atan2(flat.x, flat.z) * 180 / Math.PI
+        this.pitch = 0
+        this.controls.forward = dist > 0.15
+        this.controls.sprint = path.length - i > 4 && !this.physics.inWater
+        this.controls.jump = (node.y > Math.floor(this.pos.y + 0.01) && dist < 1.6) || this.physics.inWater || (this.physics.horizontalCollision && this.physics.onGround)
+        await this.waitTicks(1)
+        ticks++
+        if (ticks % 20 === 0) {
+          if (this.pos.distanceTo(lastPos) < 0.3) stuck++
+          else stuck = 0
+          lastPos = this.pos.clone()
+          if (stuck >= 2) { this.stopMoving(); return false }
+        }
+        if (ticks > 200) { this.stopMoving(); return false }
+        if (Date.now() - this.lastCorrection < 60 && ticks > 5) { /* server corrected us */ }
+      }
+    }
+    this.stopMoving()
+    return true
+  }
+
+  async walkStraight (target, range, signal, maxTicks) {
+    for (let t = 0; t < maxTicks && !signal.aborted; t++) {
+      const flat = new Vec3(target.x - this.pos.x, 0, target.z - this.pos.z)
+      if (flat.norm() <= range) break
+      this.yaw = -Math.atan2(flat.x, flat.z) * 180 / Math.PI
+      this.controls.forward = true
+      this.controls.jump = this.physics.horizontalCollision || this.physics.inWater
+      await this.waitTicks(1)
+    }
+    this.stopMoving()
+  }
+
+  // ───────────────────────── players ─────────────────────────
+  findPlayer (name) {
+    if (!name) return null
+    const n = name.toLowerCase()
+    for (const p of this.players.values()) if (p.username.toLowerCase() === n) return p
+    for (const p of this.players.values()) if (p.username.toLowerCase().includes(n)) return p
+    return null
+  }
+
+  nearestPlayer (maxDist = 16) {
+    let best = null; let bd = maxDist
+    for (const p of this.players.values()) {
+      const d = p.pos.distanceTo(this.pos)
+      if (d < bd) { bd = d; best = p }
+    }
+    return best
+  }
+
+  onlinePlayers () { return [...new Set(this.playerList.values())].filter(n => n !== this.cfg.username) }
+
+  // ───────────────────────── chat ─────────────────────────
+  chat (message) {
+    if (!this.client || !this.spawned) return
+    const parts = String(message).replace(/\s+/g, ' ').match(/.{1,240}(\s|$)/g) || [String(message)]
+    parts.slice(0, 4).forEach((m, i) => setTimeout(() => {
+      this.client.queue('text', {
+        needs_translation: false, category: 'authored', type: 'chat', source_name: this.cfg.username,
+        message: m.trim(), xuid: '', platform_chat_id: '', has_filtered_message: false
+      })
+    }, i * 700))
+  }
+
+  // ───────────────────────── inventory ─────────────────────────
+  itemName (item) {
+    if (!item) return null
+    const it = this.registry.items[item.network_id]
+    return it ? it.name : null
+  }
+
+  countItem (match) {
+    const test = typeof match === 'function' ? match : n => n === match
+    let c = 0
+    for (const it of this.inventory) if (it && test(this.itemName(it))) c += it.count
+    return c
+  }
+
+  inventorySummary () {
+    const m = {}
+    for (const it of this.inventory) {
+      const n = this.itemName(it)
+      if (n) m[n] = (m[n] || 0) + it.count
+    }
+    return m
+  }
+
+  findSlot (match) {
+    const test = typeof match === 'function' ? match : n => n === match
+    for (let i = 0; i < 9; i++) if (this.inventory[i] && test(this.itemName(this.inventory[i]))) return i
+    for (let i = 9; i < 36; i++) if (this.inventory[i] && test(this.itemName(this.inventory[i]))) return i
+    return -1
+  }
+
+  selectHotbar (slot) {
+    this.selectedSlot = slot
+    const item = this.inventory[slot] || AIR_ITEM
+    this.client.queue('mob_equipment', {
+      runtime_entity_id: this.runtimeId, item: this.toItemV4(item), slot, selected_slot: slot, window_id: 'inventory'
+    })
+  }
+
+  toItemV4 (it) {
+    if (!it || !it.network_id) return { network_id: 0 }
+    return it
+  }
+
+  // Equip an item by name (moves it into the hotbar if needed). Returns slot or -1.
+  async equip (match) {
+    let slot = this.findSlot(match)
+    if (slot < 0) return -1
+    if (slot >= 9) {
+      const hb = this.freeHotbarSlot()
+      const a = this.inventory[slot]; const b = this.inventory[hb]
+      const reqId = this.requestId -= 2
+      this.client.queue('item_stack_request', {
+        requests: [{
+          request_id: reqId,
+          actions: [{
+            type_id: 'swap',
+            legacy_type_id: 0,
+            source: { slot_type: { container_id: 'inventory' }, slot, stack_id: a?.stack_id ?? 0 },
+            destination: { slot_type: { container_id: 'hotbar' }, slot: hb, stack_id: b?.stack_id ?? 0 }
+          }],
+          custom_names: [],
+          cause: -1
+        }]
+      })
+      this.inventory[hb] = a; this.inventory[slot] = b
+      slot = hb
+      await sleep(150)
+    }
+    if (this.selectedSlot !== slot) { this.selectHotbar(slot); await sleep(100) }
+    return slot
+  }
+
+  freeHotbarSlot () {
+    for (let i = 0; i < 9; i++) if (!this.inventory[i]) return i
+    return (this.selectedSlot + 1) % 9 // replace one
+  }
+
+  // ───────────────────────── blocks ─────────────────────────
+  blockAt (pos) { return this.world.getBlock(pos) }
+
+  canReach (pos, dist = 4.5) {
+    return this.pos.offset(0, EYE, 0).distanceTo(new Vec3(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5)) <= dist
+  }
+
+  // Place block `itemName` at `pos` (must be air/replaceable with a solid neighbour).
+  async placeBlock (pos, itemName) {
+    pos = new Vec3(pos.x, pos.y, pos.z).floored()
+    const here = this.world.getBlock(pos)
+    if (here && !here.replaceable) return here.name === itemName ? 'already' : 'occupied'
+    // don't place inside ourselves
+    const feet = this.pos.floored()
+    if (pos.x === feet.x && pos.z === feet.z && (pos.y === feet.y || pos.y === feet.y + 1)) return 'self'
+    let ref = null
+    for (const { v, f } of FACES) {
+      const n = pos.plus(v)
+      const b = this.world.getBlock(n)
+      if (b && b.solid) { ref = { pos: n, face: [1, 0, 3, 2, 5, 4][f] }; break }
+    }
+    if (!ref) return 'no_support'
+    const slot = await this.equip(itemName)
+    if (slot < 0) return 'no_item'
+    const item = this.inventory[slot]
+    const clickPos = { x: 0.5, y: 0.5, z: 0.5 }
+    if (ref.face === 1) clickPos.y = 1; if (ref.face === 0) clickPos.y = 0
+    this.lookAt(new Vec3(ref.pos.x + 0.5, ref.pos.y + clickPos.y, ref.pos.z + 0.5))
+    await this.waitTicks(1)
+    this.client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        transaction_type: 'item_use',
+        actions: [],
+        transaction_data: {
+          action_type: 'click_block',
+          trigger_type: 'player_input',
+          block_position: { x: ref.pos.x, y: ref.pos.y, z: ref.pos.z },
+          face: ref.face,
+          hotbar_slot: slot,
+          hand: 'main_hand',
+          held_item: this.toItemV4(item),
+          player_pos: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z },
+          click_pos: clickPos,
+          block_runtime_id: this.world.runtimeIdOf(ref.pos),
+          client_prediction: 'success',
+          client_cooldown_state: 'off'
+        }
+      }
+    })
+    this.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: this.runtimeId, data: 0, has_swing_source: false, hand: 'main_hand' })
+    // wait for server confirmation via update_block
+    for (let i = 0; i < 12; i++) {
+      await this.waitTicks(1)
+      const b = this.world.getBlock(pos)
+      if (b && !b.replaceable) return 'ok'
+    }
+    return 'unconfirmed'
+  }
+
+  breakTime (blockName) {
+    const blk = this.registry.blocksByName[blockName]
+    const hardness = blk?.hardness ?? 1
+    if (hardness < 0) return Infinity
+    if (hardness === 0) return 2
+    const held = this.itemName(this.inventory[this.selectedSlot]) || ''
+    const tier = held.includes('netherite') ? 9 : held.includes('diamond') ? 8 : held.includes('iron') ? 6 : held.includes('stone') ? 4 : held.includes('golden') ? 12 : held.includes('wooden') ? 2 : 1
+    const right = this.isRightTool(blockName, held)
+    const canHarvest = !blk?.harvestTools || right
+    let speed = right ? tier : 1
+    let secs = hardness * (canHarvest ? 1.5 : 5) / speed
+    return Math.ceil(secs * 20 * 1.15) + 2 // ticks, with margin
+  }
+
+  isRightTool (blockName, held) {
+    if (/log|wood|planks|fence|door|chest|crafting|bookshelf|ladder|stem|hyphae/.test(blockName)) return held.includes('_axe')
+    if (/stone|ore|cobble|brick|deepslate|andesite|diorite|granite|tuff|basalt|blackstone|netherrack|obsidian|concrete|terracotta|sandstone|furnace|iron_block/.test(blockName)) return held.includes('_pickaxe')
+    if (/dirt|grass|sand|gravel|clay|soul|snow|mud|farmland|podzol|mycelium/.test(blockName)) return held.includes('_shovel')
+    return false
+  }
+
+  bestToolFor (blockName) {
+    const kind = this.isRightTool(blockName, '_axe') ? '_axe' : this.isRightTool(blockName, '_pickaxe') ? '_pickaxe' : this.isRightTool(blockName, '_shovel') ? '_shovel' : null
+    if (!kind) return null
+    for (const mat of ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden']) {
+      if (this.findSlot(mat + kind) >= 0) return mat + kind
+    }
+    return null
+  }
+
+  async digBlock (pos) {
+    pos = new Vec3(pos.x, pos.y, pos.z).floored()
+    const b = this.world.getBlock(pos)
+    if (!b || b.replaceable || b.name === 'bedrock' || b.liquid) return 'not_diggable'
+    const tool = this.bestToolFor(b.name)
+    if (tool) await this.equip(tool)
+    const face = this.faceTowardsMe(pos)
+    this.lookAt(pos.offset(0.5, 0.5, 0.5))
+    await this.waitTicks(1)
+    const p = { x: pos.x, y: pos.y, z: pos.z }
+    const ticks = this.gamemode === 'creative' ? 1 : this.breakTime(b.name)
+    if (!isFinite(ticks)) return 'unbreakable'
+    this.queueAction('start_break', p, face)
+    for (let t = 0; t < ticks; t++) {
+      await this.waitTicks(1)
+      if (t % 5 === 0) this.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: this.runtimeId, data: 0, has_swing_source: false, hand: 'main_hand' })
+      this.queueAction('continue_break', p, face)
+      const now = this.world.getBlock(pos)
+      if (now && now.replaceable) return 'ok'
+    }
+    this.queueAction('predict_break', p, face)
+    this.queueAction('stop_break', p, face)
+    for (let i = 0; i < 15; i++) {
+      await this.waitTicks(1)
+      const now = this.world.getBlock(pos)
+      if (now && now.replaceable) return 'ok'
+    }
+    return 'unconfirmed'
+  }
+
+  faceTowardsMe (pos) {
+    const eye = this.pos.offset(0, EYE, 0)
+    const d = eye.minus(pos.offset(0.5, 0.5, 0.5))
+    const ax = Math.abs(d.x); const ay = Math.abs(d.y); const az = Math.abs(d.z)
+    if (ay >= ax && ay >= az) return d.y > 0 ? 1 : 0
+    if (ax >= az) return d.x > 0 ? 5 : 4
+    return d.z > 0 ? 3 : 2
+  }
+
+  // Drop item stack(s) to a player (normal "Q" drop)
+  async dropItem (match, count = 64) {
+    const slot = this.findSlot(match)
+    if (slot < 0) return false
+    const it = this.inventory[slot]
+    const n = Math.min(count, it.count)
+    const reqId = this.requestId -= 2
+    this.client.queue('item_stack_request', {
+      requests: [{
+        request_id: reqId,
+        actions: [{ type_id: 'drop', legacy_type_id: 0, count: n, source: { slot_type: { container_id: slot < 9 ? 'hotbar' : 'inventory' }, slot, stack_id: it.stack_id ?? 0 }, randomly: false }],
+        custom_names: [],
+        cause: -1
+      }]
+    })
+    it.count -= n
+    if (it.count <= 0) this.inventory[slot] = null
+    return true
+  }
+}
+
+Bot.EYE = EYE
+module.exports = Bot

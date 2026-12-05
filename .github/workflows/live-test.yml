@@ -1,0 +1,31 @@
+# Short live test: bot ko asli server pe join karwa ke logs dekhne ke liye (24x7 hosting ke liye nahi).
+name: Live join test
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'Kitne minute chalaye (max 30)'
+        default: '10'
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+      - name: Run bot
+        env:
+          RUN_MINUTES: ${{ github.event.inputs.minutes }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          MC_HOST: ${{ vars.MC_HOST || 'paid34.skilloraclouds.com' }}
+          MC_PORT: ${{ vars.MC_PORT || '25589' }}
+          MC_VERSION: ${{ vars.MC_VERSION || '1.26.60' }}
+          OFFLINE_MODE: 'true'
+          AUTO_UPDATE: 'false'
+          DEBUG_BOT: 'true'
+        run: node src/index.js 2>&1 | tee bot.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: bot-log, path: bot.log }

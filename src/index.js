@@ -1,0 +1,119 @@
+// Entry point: config, 24x7 reconnect loop, and a tiny web server (needed by free hosts
+// + uptime pingers, and shows live status/logs in the browser).
+const fs = require('fs')
+const path = require('path')
+const http = require('http')
+loadEnv(path.join(__dirname, '..', '.env'))
+const Bot = require('./bot')
+const Controller = require('./controller')
+const log = require('./log')
+
+const env = process.env
+const cfg = {
+  host: env.MC_HOST || 'paid34.skilloraclouds.com',
+  port: parseInt(env.MC_PORT || '25589'),
+  username: env.BOT_NAME || 'Redmin',
+  version: env.MC_VERSION || '1.26.60',
+  offline: !/^(0|false|no)$/i.test(env.OFFLINE_MODE || 'true'),
+  raknetBackend: env.RAKNET_BACKEND || pickRaknet(),
+  authFolder: path.resolve(env.AUTH_FOLDER || path.join(__dirname, '..', 'auth')),
+  dataFolder: path.resolve(env.DATA_FOLDER || path.join(__dirname, '..', 'data')),
+  aiKey: env.AI_API_KEY || '',
+  aiBaseUrl: env.AI_BASE_URL || 'https://api.groq.com/openai/v1',
+  aiModel: env.AI_MODEL || 'openai/gpt-oss-120b',
+  chatMode: env.CHAT_MODE || 'smart', // smart | mention | all
+  nicknames: (env.BOT_NICKNAMES || 'bot,redmin').toLowerCase().split(',').map(s => s.trim()),
+  ignore: (env.IGNORE_PLAYERS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean),
+  autoGather: !/^(0|false|no)$/i.test(env.AUTO_GATHER || 'true'),
+  stockTarget: parseInt(env.STOCK_TARGET || '128'),
+  greet: env.GREET_MESSAGE ?? 'Hello sabko! Builder bot online 🔨 Kuch banwana ho to mera naam leke bolo.',
+  greetPlayers: !/^(0|false|no)$/i.test(env.GREET_PLAYERS || 'true')
+}
+
+// Restore Xbox login cache from env (for hosts that wipe the disk on restart)
+if (env.AUTH_CACHE_B64) {
+  try {
+    const files = JSON.parse(Buffer.from(env.AUTH_CACHE_B64, 'base64').toString('utf8'))
+    fs.mkdirSync(cfg.authFolder, { recursive: true })
+    for (const [name, content] of Object.entries(files)) {
+      const p = path.join(cfg.authFolder, path.basename(name))
+      if (!fs.existsSync(p)) fs.writeFileSync(p, content)
+    }
+    log.info('Restored login cache from AUTH_CACHE_B64')
+  } catch (e) { log.warn('AUTH_CACHE_B64 invalid:', e.message) }
+}
+
+let bot = null; let controller = null
+let reconnectDelay = 5000
+let lastMsaCode = null
+const startedAt = Date.now()
+let connects = 0
+
+function start () {
+  connects++
+  bot = new Bot(cfg)
+  controller = new Controller(bot, cfg)
+  bot.on('msa_code', (d) => { lastMsaCode = d })
+  bot.on('spawn', () => { reconnectDelay = 5000; lastMsaCode = null })
+  bot.once('end', (reason) => {
+    controller.shutdown()
+    const wait = reconnectDelay
+    reconnectDelay = Math.min(reconnectDelay * 2, 120000)
+    log.warn(`Reconnecting in ${wait / 1000}s...`)
+    setTimeout(start, wait)
+  })
+  try { bot.connect() } catch (e) { log.error('connect failed', e.message); bot.emit('end', 'connect_failed') }
+}
+
+// Web server: health check + status page
+const server = http.createServer((req, res) => {
+  if (req.url === '/health') { res.writeHead(200); return res.end('ok') }
+  const s = controller ? controller.state() : {}
+  const esc = (x) => String(x).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+  res.end(`<!doctype html><meta name=viewport content="width=device-width"><meta http-equiv=refresh content=10>
+<title>${esc(cfg.username)}</title><body style="font-family:monospace;background:#111;color:#eee;padding:12px">
+<h2>🤖 ${esc(cfg.username)} — ${bot?.spawned ? '🟢 ONLINE' : '🔴 offline/connecting'}</h2>
+${lastMsaCode ? `<h3 style="color:#ff0">LOGIN NEEDED: open <a style="color:#0ff" href="${esc(lastMsaCode.verification_uri)}">${esc(lastMsaCode.verification_uri)}</a> and enter code <b>${esc(lastMsaCode.user_code)}</b></h3>` : ''}
+<p>Server: ${esc(cfg.host)}:${cfg.port} · uptime ${Math.round((Date.now() - startedAt) / 60000)} min · connects ${connects} · AI: ${cfg.aiKey ? esc(cfg.aiModel) : 'OFF (keyword mode)'}</p>
+<pre>${esc(JSON.stringify(s, null, 2))}</pre><h3>Logs</h3><pre style="white-space:pre-wrap">${esc(log.recent().reverse().join('\n'))}</pre>`)
+})
+server.listen(parseInt(env.PORT || '3000'), () => log.info('Status page on port', env.PORT || 3000))
+
+process.on('uncaughtException', e => log.error('uncaught', e.stack || e))
+process.on('unhandledRejection', e => log.error('unhandled', e?.stack || e))
+
+start()
+
+// Auto-update: if the code on GitHub changes, exit so run.sh pulls it and restarts
+if (!/^(0|false|no)$/i.test(env.AUTO_UPDATE || 'true')) {
+  const { execSync } = require('child_process')
+  const root = path.join(__dirname, '..')
+  const git = (c) => execSync('git ' + c, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+  setInterval(() => {
+    try {
+      git('fetch -q origin')
+      const local = git('rev-parse HEAD'); const remote = git('rev-parse @{u}')
+      if (local !== remote) { log.warn('New update on GitHub - restarting to apply it'); bot?.quit(); setTimeout(() => process.exit(0), 1500) }
+    } catch (e) { /* not a git checkout or offline */ }
+  }, 5 * 60 * 1000)
+}
+
+// Optional time limit (used by the GitHub test workflow)
+if (env.RUN_MINUTES) setTimeout(() => { log.info('RUN_MINUTES reached, exiting'); bot?.quit(); setTimeout(() => process.exit(0), 1000) }, parseFloat(env.RUN_MINUTES) * 60000)
+
+function pickRaknet () {
+  // raknet-node ships prebuilt binaries (no compiler needed on free hosts); jsp-raknet is pure JS fallback
+  try { require('raknet-node'); return 'raknet-node' } catch (e) {}
+  try { require('raknet-native'); return 'raknet-native' } catch (e) {}
+  return 'jsp-raknet'
+}
+
+function loadEnv (file) {
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/)
+      if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '')
+    }
+  } catch (e) {}
+}
