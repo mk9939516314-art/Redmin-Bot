@@ -7,7 +7,7 @@ if (!canLoad('raknet-native')) {
   let path
   try { path = require.resolve('raknet-native') } catch (e) { path = null }
   let impl
-  if (canLoad('raknet-node')) impl = require('raknet-node')
+  if (require('./raknet-select').nativeNodeOk() && canLoad('raknet-node')) impl = require('raknet-node')
   else {
     class Unavailable { constructor () { throw new Error('raknet-native unavailable; use RAKNET_BACKEND=jsp-raknet') } }
     impl = { Client: Unavailable, Server: Unavailable, PacketPriority: {}, PacketReliability: {} }

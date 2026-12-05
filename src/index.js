@@ -102,11 +102,7 @@ if (!/^(0|false|no)$/i.test(env.AUTO_UPDATE || 'true')) {
 // Optional time limit (used by the GitHub test workflow)
 if (env.RUN_MINUTES) setTimeout(() => { log.info('RUN_MINUTES reached, exiting'); bot?.quit(); setTimeout(() => process.exit(0), 1000) }, parseFloat(env.RUN_MINUTES) * 60000)
 
-function pickRaknet () {
-  // raknet-node ships prebuilt binaries (no compiler needed on free hosts); jsp-raknet is pure JS fallback
-  try { require('raknet-node'); return 'raknet-node' } catch (e) {}
-  return 'jsp-raknet'
-}
+function pickRaknet () { return require('./raknet-select').pick() }
 
 function loadEnv (file) {
   try {

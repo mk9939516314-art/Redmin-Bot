@@ -4,9 +4,12 @@ const dns = require('dns').promises
 const host = process.env.MC_HOST || 'paid34.skilloraclouds.com'
 const port = parseInt(process.env.MC_PORT || '25589')
 ;(async () => {
-  const ip = (await dns.lookup(host, { family: 4 })).address
+  let ip = host
+  try { ip = (await dns.lookup(host, { family: 4 })).address } catch (e) { console.log('DNS FAIL:', e.code, '- internet/DNS check karo'); process.exit(1) }
   console.log('Host', host, '->', ip, 'port', port)
-  for (const backend of ['raknet-node', 'jsp-raknet']) {
+  const backends = require('../src/raknet-select').nativeNodeOk() ? ['raknet-node', 'jsp-raknet'] : ['jsp-raknet']
+  console.log('Platform', process.platform, process.arch, '-> backends', backends.join(', '))
+  for (const backend of backends) {
     try {
       const { RakClient } = require('bedrock-protocol/src/rak')(backend)
       const c = new RakClient({ host: ip, port })
