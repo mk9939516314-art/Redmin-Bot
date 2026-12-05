@@ -20,6 +20,8 @@ jobs:
           MC_HOST: ${{ vars.MC_HOST || 'paid34.skilloraclouds.com' }}
           MC_PORT: ${{ vars.MC_PORT || '25589' }}
         run: node scripts/ping.js
+      - name: Get bridge
+        run: mkdir -p bin && curl -sfL -o bin/redmin-bridge-linux-x64 https://github.com/${{ github.repository }}/releases/download/bridge/redmin-bridge-linux-x64 && chmod +x bin/redmin-bridge-linux-x64
       - name: Run bot
         env:
           RUN_MINUTES: ${{ github.event.inputs.minutes }}
@@ -28,6 +30,7 @@ jobs:
           MC_PORT: ${{ vars.MC_PORT || '25589' }}
           MC_VERSION: ${{ vars.MC_VERSION || '1.26.60' }}
           OFFLINE_MODE: 'true'
+          TRANSPORT: 'nethernet'
           AUTO_UPDATE: 'false'
           DEBUG_BOT: 'true'
         run: node src/index.js 2>&1 | tee bot.log
