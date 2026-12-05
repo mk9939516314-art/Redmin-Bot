@@ -1,0 +1,33 @@
+name: Build bridge
+on:
+  push:
+    paths: ['bridge/**', '.github/workflows/bridge.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - name: Resolve deps (gophertunnel master if tag lacks NetherNet fixes)
+        working-directory: bridge
+        run: |
+          go get github.com/sandertv/gophertunnel@master
+          go mod tidy
+      - name: Build
+        working-directory: bridge
+        run: |
+          mkdir -p ../dist
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-android-arm64 .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-linux-arm64 .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-linux-x64 .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-win-x64.exe .
+          ls -la ../dist
+      - name: Publish release "bridge"
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release delete bridge -y --cleanup-tag || true
+          gh release create bridge dist/* --title "Redmin NetherNet bridge" --notes "Auto-built from bridge/ (commit ${{ github.sha }})"

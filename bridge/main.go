@@ -1,0 +1,147 @@
+// Redmin NetherNet bridge.
+// Since Bedrock 26.60 dedicated servers only accept NetherNet (WebRTC + HTTP signalling on the
+// TCP server-port). The Node.js bot still speaks classic RakNet, so this tiny program listens for
+// the bot on 127.0.0.1 (RakNet) and connects to the real server over NetherNet, relaying packets.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sandertv/gophertunnel/minecraft"
+)
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	remote := flag.String("remote", env("BRIDGE_REMOTE", ""), "server signalling URL, e.g. http://host:port")
+	local := flag.String("local", env("BRIDGE_LOCAL", "127.0.0.1:19132"), "local RakNet address for the bot")
+	flag.Parse()
+	if *remote == "" {
+		host := env("MC_HOST", "paid34.skilloraclouds.com")
+		port := env("MC_PORT", "25589")
+		*remote = "http://" + host + ":" + port
+	}
+	if !strings.Contains(*remote, "://") {
+		*remote = "http://" + *remote
+	}
+	fixDNS()
+	log.SetFlags(log.Ltime)
+	log.Printf("[bridge] bot -> %s (RakNet)  |  server -> %s (NetherNet)", *local, *remote)
+
+	listener, err := minecraft.ListenConfig{
+		AuthenticationDisabled: true,
+		StatusProvider:         minecraft.NewStatusProvider("Redmin bridge", "Redmin"),
+	}.Listen("raknet", *local)
+	if err != nil {
+		log.Fatalf("[bridge] listen failed: %v", err)
+	}
+	defer listener.Close()
+	log.Printf("[bridge] READY")
+	for {
+		c, err := listener.Accept()
+		if err != nil {
+			log.Fatalf("[bridge] accept: %v", err)
+		}
+		go handle(c.(*minecraft.Conn), listener, *remote)
+	}
+}
+
+func handle(conn *minecraft.Conn, listener *minecraft.Listener, remote string) {
+	id := conn.IdentityData()
+	log.Printf("[bridge] bot connected as %q, dialing server...", id.DisplayName)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	serverConn, err := minecraft.Dialer{
+		ClientData:   conn.ClientData(),
+		IdentityData: id,
+	}.DialContext(ctx, "nethernet", remote)
+	if err != nil {
+		log.Printf("[bridge] SERVER CONNECT FAILED: %v", err)
+		_ = listener.Disconnect(conn, "bridge: "+err.Error())
+		return
+	}
+	log.Printf("[bridge] connected to server over NetherNet")
+
+	var g sync.WaitGroup
+	var startErr, spawnErr error
+	g.Add(2)
+	go func() { defer g.Done(); startErr = conn.StartGame(serverConn.GameData()) }()
+	go func() { defer g.Done(); spawnErr = serverConn.DoSpawn() }()
+	g.Wait()
+	if startErr != nil || spawnErr != nil {
+		log.Printf("[bridge] spawn failed: start=%v spawn=%v", startErr, spawnErr)
+		_ = serverConn.Close()
+		_ = listener.Disconnect(conn, "bridge: spawn failed")
+		return
+	}
+	log.Printf("[bridge] SPAWNED in server, relaying packets")
+
+	go func() {
+		defer listener.Disconnect(conn, "connection lost")
+		defer serverConn.Close()
+		for {
+			pk, err := conn.ReadPacket()
+			if err != nil {
+				return
+			}
+			if err := serverConn.WritePacket(pk); err != nil {
+				var disc minecraft.DisconnectError
+				if errors.As(err, &disc) {
+					_ = listener.Disconnect(conn, disc.Error())
+				}
+				return
+			}
+		}
+	}()
+	go func() {
+		defer serverConn.Close()
+		defer listener.Disconnect(conn, "connection lost")
+		for {
+			pk, err := serverConn.ReadPacket()
+			if err != nil {
+				var disc minecraft.DisconnectError
+				if errors.As(err, &disc) {
+					log.Printf("[bridge] server disconnected bot: %s", disc.Error())
+					_ = listener.Disconnect(conn, disc.Error())
+				} else {
+					log.Printf("[bridge] server read error: %v", err)
+				}
+				return
+			}
+			if err := conn.WritePacket(pk); err != nil {
+				return
+			}
+		}
+	}()
+}
+
+// Android/Termux has no /etc/resolv.conf, which breaks Go's pure DNS resolver.
+func fixDNS() {
+	if _, err := os.Stat("/etc/resolv.conf"); err == nil {
+		return
+	}
+	net.DefaultResolver = &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 5 * time.Second}
+			c, err := d.DialContext(ctx, "udp", "1.1.1.1:53")
+			if err != nil {
+				return d.DialContext(ctx, "udp", "8.8.8.8:53")
+			}
+			return c, nil
+		},
+	}
+}
