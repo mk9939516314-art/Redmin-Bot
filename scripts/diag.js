@@ -21,7 +21,7 @@ const t = (p, ms, m) => Promise.race([p, new Promise((_, r) => setTimeout(() => 
     }
   } catch (e) { console.log('minecraft-protocol missing', e.message) }
   // Bedrock ping
-  for (const p of [port, 19132, 19133, port + 1]) {
+  for (const p of [port, 25618, 25643, 19132]) {
     try {
       const { RakClient } = require('bedrock-protocol/src/rak')('jsp-raknet')
       const c = new RakClient({ host: ip, port: p })

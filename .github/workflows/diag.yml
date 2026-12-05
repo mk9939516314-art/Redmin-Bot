@@ -9,4 +9,4 @@ jobs:
         with: { node-version: 22 }
       - run: npm install && npm install --no-save minecraft-protocol
       - run: node scripts/diag.js
-      - run: sudo apt-get install -y nmap >/dev/null 2>&1; sudo nmap -Pn -sU -sT -p U:25589,U:19132,T:25589,T:25565 paid34.skilloraclouds.com || true
+      - run: sudo apt-get install -y nmap >/dev/null 2>&1; sudo nmap -Pn -sU -sT -p U:25589,U:25618,U:25643,U:19132,T:25589,T:25618,T:25643 paid34.skilloraclouds.com || true

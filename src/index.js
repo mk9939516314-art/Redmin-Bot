@@ -105,7 +105,6 @@ if (env.RUN_MINUTES) setTimeout(() => { log.info('RUN_MINUTES reached, exiting')
 function pickRaknet () {
   // raknet-node ships prebuilt binaries (no compiler needed on free hosts); jsp-raknet is pure JS fallback
   try { require('raknet-node'); return 'raknet-node' } catch (e) {}
-  try { require('raknet-native'); return 'raknet-native' } catch (e) {}
   return 'jsp-raknet'
 }
 

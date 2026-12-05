@@ -2,6 +2,7 @@
 // places blocks through normal player packets, exactly like a phone/PC player.
 const EventEmitter = require('events')
 const { Vec3 } = require('vec3')
+require('./raknet-shim')
 const bedrock = require('bedrock-protocol')
 const World = require('./world')
 const Physics = require('./physics')

@@ -1,4 +1,5 @@
 // Diagnose: kya server UDP pe reply kar raha hai? (dono RakNet backends se ping)
+require('../src/raknet-shim')
 const dns = require('dns').promises
 const host = process.env.MC_HOST || 'paid34.skilloraclouds.com'
 const port = parseInt(process.env.MC_PORT || '25589')
