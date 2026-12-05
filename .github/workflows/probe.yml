@@ -1,0 +1,10 @@
+name: NetherNet probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in http://paid34.skilloraclouds.com:25589/v1/join https://paid34.skilloraclouds.com:25589/v1/join http://paid34.skilloraclouds.com:25589/ ; do
+            echo "=== GET $u"; curl -sk -m 10 -i "$u" | head -c 1500; echo
+          done
