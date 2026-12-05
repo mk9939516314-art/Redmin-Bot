@@ -15,6 +15,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm install
+      - name: Ping server
+        env:
+          MC_HOST: ${{ vars.MC_HOST || 'paid34.skilloraclouds.com' }}
+          MC_PORT: ${{ vars.MC_PORT || '25589' }}
+        run: node scripts/ping.js
       - name: Run bot
         env:
           RUN_MINUTES: ${{ github.event.inputs.minutes }}
