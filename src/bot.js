@@ -53,11 +53,14 @@ class Bot extends EventEmitter {
   }
 
   // ───────────────────────── connection ─────────────────────────
-  connect () {
+  async connect () {
     const c = this.cfg
-    log.info(`Connecting to ${c.host}:${c.port} as ${c.username} (v${c.version})`)
+    // RakNet needs a numeric IP, so resolve the hostname first
+    let host = c.host
+    try { host = (await require('dns').promises.lookup(c.host, { family: 4 })).address } catch (e) { log.warn('DNS lookup failed for', c.host, e.message) }
+    log.info(`Connecting to ${c.host} (${host}):${c.port} as ${c.username} (v${c.version})`)
     this.client = bedrock.createClient({
-      host: c.host,
+      host,
       port: c.port,
       username: c.username,
       offline: c.offline,

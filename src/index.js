@@ -62,7 +62,7 @@ function start () {
     log.warn(`Reconnecting in ${wait / 1000}s...`)
     setTimeout(start, wait)
   })
-  try { bot.connect() } catch (e) { log.error('connect failed', e.message); bot.emit('end', 'connect_failed') }
+  bot.connect().catch(e => { log.error('connect failed', e.message); bot.onClose('connect_failed') })
 }
 
 // Web server: health check + status page
