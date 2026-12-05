@@ -43,6 +43,41 @@ if (env.AUTH_CACHE_B64) {
   } catch (e) { log.warn('AUTH_CACHE_B64 invalid:', e.message) }
 }
 
+// ── NetherNet bridge (Bedrock 26.60+ servers only speak NetherNet) ──
+const TRANSPORT = (env.TRANSPORT || 'nethernet').toLowerCase()
+let bridgeProc = null
+const target = { host: cfg.host, port: cfg.port }
+if (TRANSPORT === 'nethernet') {
+  const { spawn } = require('child_process')
+  const bin = bridgeBinary()
+  if (!bin) {
+    log.error('Bridge binary nahi mila (bin/ folder). run.sh use karo, wo khud download karta hai.')
+  } else {
+    const local = env.BRIDGE_LOCAL || '127.0.0.1:19132'
+    const startBridge = () => {
+      bridgeProc = spawn(bin, ['-remote', `http://${cfg.host}:${cfg.port}`, '-local', local], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const pipe = (d) => String(d).split('\n').filter(Boolean).forEach(l => log.info(l.replace(/^\d\d:\d\d:\d\d /, '')))
+      bridgeProc.stdout.on('data', pipe); bridgeProc.stderr.on('data', pipe)
+      bridgeProc.on('exit', (c) => { log.warn('bridge exited', c, '- restarting in 5s'); setTimeout(startBridge, 5000) })
+    }
+    startBridge()
+    cfg.host = local.split(':')[0]; cfg.port = parseInt(local.split(':')[1])
+    log.info(`NetherNet mode: bot -> bridge ${local} -> ${target.host}:${target.port}`)
+  }
+}
+process.on('exit', () => { try { bridgeProc?.kill() } catch (e) {} })
+
+function bridgeBinary () {
+  const fs2 = require('fs')
+  const plat = process.platform === 'android' ? 'android' : process.platform === 'win32' ? 'win' : 'linux'
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+  const name = `redmin-bridge-${plat}-${arch}${plat === 'win' ? '.exe' : ''}`
+  const candidates = [env.BRIDGE_BIN, path.join(__dirname, '..', 'bin', name)].filter(Boolean)
+  if (plat === 'android') candidates.push(path.join(__dirname, '..', 'bin', 'redmin-bridge-linux-arm64'))
+  for (const c of candidates) if (fs2.existsSync(c)) { try { fs2.chmodSync(c, 0o755) } catch (e) {} return c }
+  return null
+}
+
 let bot = null; let controller = null
 let reconnectDelay = 5000
 let lastMsaCode = null
@@ -83,7 +118,7 @@ server.listen(parseInt(env.PORT || '3000'), () => log.info('Status page on port'
 process.on('uncaughtException', e => log.error('uncaught', e.stack || e))
 process.on('unhandledRejection', e => log.error('unhandled', e?.stack || e))
 
-start()
+setTimeout(start, TRANSPORT === 'nethernet' ? 3000 : 0)
 
 // Auto-update: if the code on GitHub changes, exit so run.sh pulls it and restarts
 if (!/^(0|false|no)$/i.test(env.AUTO_UPDATE || 'true')) {
