@@ -17,14 +17,21 @@ jobs:
         run: |
           go get github.com/sandertv/gophertunnel@master
           go mod tidy
+          go mod vendor
+          # The bot's pure-JS RakNet (jsp-raknet) speaks RakNet protocol 10; go-raknet only accepts 11.
+          # Patch the local listener to accept both.
+          F=vendor/github.com/sandertv/go-raknet/handler.go
+          grep -n "pk.ClientProtocol != protocolVersion" $F
+          sed -i 's/pk.ClientProtocol != protocolVersion/pk.ClientProtocol != protocolVersion \&\& pk.ClientProtocol != 10/' $F
+          grep -n "ClientProtocol != 10" $F
       - name: Build
         working-directory: bridge
         run: |
           mkdir -p ../dist
-          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w -checklinkname=0" -o ../dist/redmin-bridge-android-arm64 .
-          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-linux-arm64 .
-          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-linux-x64 .
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-win-x64.exe .
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -mod=vendor -trimpath -ldflags="-s -w -checklinkname=0" -o ../dist/redmin-bridge-android-arm64 .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -mod=vendor -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-linux-arm64 .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -mod=vendor -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-linux-x64 .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=vendor -trimpath -ldflags="-s -w" -o ../dist/redmin-bridge-win-x64.exe .
           ls -la ../dist
       - name: Publish release "bridge"
         env: { GH_TOKEN: '${{ github.token }}' }

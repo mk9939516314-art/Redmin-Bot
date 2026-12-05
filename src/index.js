@@ -15,7 +15,7 @@ const cfg = {
   username: env.BOT_NAME || 'Redmin',
   version: env.MC_VERSION || '1.26.60',
   offline: !/^(0|false|no)$/i.test(env.OFFLINE_MODE || 'true'),
-  raknetBackend: env.RAKNET_BACKEND || pickRaknet(),
+  raknetBackend: env.RAKNET_BACKEND || ((env.TRANSPORT || 'nethernet').toLowerCase() === 'nethernet' ? 'jsp-raknet' : pickRaknet()),
   authFolder: path.resolve(env.AUTH_FOLDER || path.join(__dirname, '..', 'auth')),
   dataFolder: path.resolve(env.DATA_FOLDER || path.join(__dirname, '..', 'data')),
   aiKey: env.AI_API_KEY || '',
