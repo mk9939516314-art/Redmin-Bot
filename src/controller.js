@@ -48,6 +48,7 @@ class Controller {
     clearInterval(this.idleTimer)
     this.idleTimer = setInterval(() => this.idleTick().catch(e => log.debug('idle', e.message)), 1000)
     if (process.env.TEST_SCRIPT && !this._scripted) { this._scripted = true; try { const l = JSON.parse(process.env.TEST_SCRIPT); setTimeout(() => this.runScript(l).catch(e => log.error('script', e.stack)), 8000) } catch (e) { log.error('bad TEST_SCRIPT') } }
+    if (process.env.TEST_CHAT && !this._chatTest) { this._chatTest = true; try { const l = JSON.parse(process.env.TEST_CHAT); l.forEach((m, i) => setTimeout(() => this.onChat({ username: m[0], message: m[1], whisper: false }), 9000 + i * 22000)) } catch (e) { log.error('bad TEST_CHAT') } }
     setTimeout(() => this.protect(), 4000)
     this.life.start()
     if (!this.survTimer) this.survTimer = setInterval(() => this.survivalTick().catch(e => log.debug('surv', e.message)), 700)

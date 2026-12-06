@@ -3,6 +3,10 @@ name: Live join test
 on:
   workflow_dispatch:
     inputs:
+      chat:
+        description: 'JSON [[user,msg],...] fake chat fed to the AI'
+        required: false
+        default: ''
       script:
         description: 'JSON list of actions to run after spawn (optional)'
         required: false
@@ -32,6 +36,7 @@ jobs:
           EXPLORE_MINUTES: '0.3'
           AUTONOMY: 'false'
           TEST_SCRIPT: ${{ github.event.inputs.script }}
+          TEST_CHAT: ${{ github.event.inputs.chat }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           MC_HOST: ${{ vars.MC_HOST || 'paid34.skilloraclouds.com' }}
           MC_PORT: ${{ vars.MC_PORT || '25589' }}
