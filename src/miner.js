@@ -70,7 +70,8 @@ class Miner {
         if (!ok && !bot.canReach(target, 4.6)) { failed.add(target.toString()); continue }
       }
       const r = await bot.digBlock(target)
-      log.info(`[mine] ${bn} at ${target} -> ${r} (pos ${bot.pos.floored()})`)
+      await bot.waitTicks(15)
+      log.info(`[mine] ${bn} at ${target} -> ${r} (pos ${bot.pos.floored()}) blockNow=${bot.world.getBlock(target)?.name} items=${bot.items.size}`)
       if (r !== 'ok') { failed.add(target.toString()); continue }
       dug++
       onDug(dug)

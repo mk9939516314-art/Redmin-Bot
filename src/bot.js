@@ -138,6 +138,7 @@ class Bot extends EventEmitter {
       this.items.delete(uid)
     })
     cl.on('add_item_entity', p => {
+      log.info('[item] dropped item entity appeared at ' + new Vec3(p.position.x, p.position.y, p.position.z).floored())
       const id = String(p.runtime_entity_id)
       const it = this.registry.items[p.item.network_id]
       this.items.set(String(p.entity_id_self), { id, name: it ? it.name : '?', pos: new Vec3(p.position.x, p.position.y, p.position.z) })
