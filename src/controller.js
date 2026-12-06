@@ -241,16 +241,16 @@ class Controller {
 
   async ensureMaterials (structure, params, signal) {
     const plan = Builder.Blueprints[structure]?.(params) || []
-    const have = Object.values(this.builder.placeableItems()).reduce((a, c) => a + c, 0)
+    const count = () => Object.values(this.builder.placeableItems()).reduce((a, c) => a + c, 0)
     const need = plan.length
-    if (have >= need || !this.cfg.autoGather) return
-    const missing = need - have
-    this.report(`${need} blocks chahiye, mere paas ${have} hai. Pehle ${missing} lakdi/blocks collect karta hu ⛏️`)
-    let res = await this.gatherer.gather('wood', missing, signal)
-    if (!res.ok && !signal.aborted) {
-      const left = missing - (res.got || 0)
-      const stone = await this.gatherer.gather('stone', left, signal)
-      if (!stone.ok && !signal.aborted) await this.gatherer.gather('dirt', left - (stone.got || 0), signal)
+    if (count() >= need || !this.cfg.autoGather) return
+    this.report(`need ${need} blocks, have ${count()}; gathering logs/dirt/stone myself first`)
+    for (const kind of ['log', 'dirt', 'stone', 'sand']) {
+      for (let round = 0; round < 6 && count() < need && !signal.aborted; round++) {
+        const r = await this.miner.mine(kind, Math.min(need - count(), 40), signal)
+        if (r.dug === 0) break
+      }
+      if (count() >= need) break
     }
   }
 
