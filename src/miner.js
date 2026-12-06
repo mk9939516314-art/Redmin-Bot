@@ -83,14 +83,13 @@ class Miner {
 
   async pickup (signal, maxDist = 6) {
     const bot = this.bot
-    await bot.waitTicks(12) // let drops fall to the ground
+    await bot.waitTicks(30) // let drops fall to the ground (positions update from the server)
     const list = [...bot.items.entries()].filter(([, it]) => Math.hypot(it.pos.x - bot.pos.x, it.pos.z - bot.pos.z) <= maxDist + 4)
       .sort((a, b) => a[1].pos.distanceTo(bot.pos) - b[1].pos.distanceTo(bot.pos)).slice(0, 12)
     for (const [uid, it] of list) {
       if (signal.aborted) break
       const x = Math.floor(it.pos.x); const z = Math.floor(it.pos.z)
-      const g = bot.world.groundY(x, z, Math.floor(it.pos.y) + 1)
-      const dest = new (require('vec3').Vec3)(x + 0.5, (g === null ? it.pos.y : g + 1), z + 0.5)
+      const dest = new (require('vec3').Vec3)(x + 0.5, it.pos.y, z + 0.5) // item positions are kept live from move packets
       await bot.goto(dest, 0.6, { signal, timeoutMs: 8000 }).catch(() => {})
       await bot.waitTicks(6)
       log.info(`[pickup] item ${it.name} at ${it.pos.floored()} -> dest ${dest.floored()} bot now ${bot.pos.floored()} dist ${bot.pos.distanceTo(dest).toFixed(1)}`)

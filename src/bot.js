@@ -106,7 +106,7 @@ class Bot extends EventEmitter {
       this.mobs.set(String(p.runtime_id), { type: String(p.entity_type).replace('minecraft:', ''), pos: new Vec3(p.position.x, p.position.y, p.position.z), runtimeId: p.runtime_id, uniqueId: String(p.unique_id) })
     })
     cl.on('move_entity', p => {
-      const e = this.mobs.get(String(p.runtime_entity_id)) || this.players.get(String(p.runtime_entity_id))
+      const e = this.mobs.get(String(p.runtime_entity_id)) || this.players.get(String(p.runtime_entity_id)) || this.itemByRuntime(p.runtime_entity_id)
       if (e) e.pos = new Vec3(p.position.x, p.position.y - (e.username ? EYE : 0), p.position.z)
     })
     cl.on('set_time', p => { this.dayTime = Number(p.time) })
@@ -126,10 +126,12 @@ class Bot extends EventEmitter {
     cl.on('move_entity_delta', p => {
       const pl = this.players.get(String(p.runtime_entity_id))
       const mob = pl ? null : this.mobs.get(String(p.runtime_entity_id))
-      if (!pl && !mob) return
-      const t = pl || mob
+      const itm = (pl || mob) ? null : this.itemByRuntime(p.runtime_entity_id)
+      if (!pl && !mob && !itm) return
+      const t = pl || mob || itm
       if (p.x !== undefined) t.pos.x = p.x
       if (p.y !== undefined) t.pos.y = p.y - (pl ? EYE : 0)
+      if (itm) itm.pos.y = p.y !== undefined ? p.y : itm.pos.y
       if (p.z !== undefined) t.pos.z = p.z
     })
     cl.on('remove_entity', p => {
@@ -142,7 +144,7 @@ class Bot extends EventEmitter {
       log.info('[item] dropped item entity appeared at ' + new Vec3(p.position.x, p.position.y, p.position.z).floored())
       const id = String(p.runtime_entity_id)
       const it = this.registry.items[p.item.network_id]
-      this.items.set(String(p.entity_id_self), { id, name: it ? it.name : '?', pos: new Vec3(p.position.x, p.position.y, p.position.z) })
+      this.items.set(String(p.entity_id_self), { id, name: it ? it.name : '?', runtimeId: String(p.runtime_entity_id), pos: new Vec3(p.position.x, p.position.y, p.position.z) })
     })
     cl.on('player_list', p => {
       const r = p.records || {}
@@ -518,6 +520,8 @@ class Bot extends EventEmitter {
   }
 
   // ───────────────────────── players ─────────────────────────
+  itemByRuntime (rt) { for (const it of this.items.values()) if (it.runtimeId === String(rt)) return it; return null }
+
   findPlayer (name) {
     name = this.resolveName(name) || name
     if (!name) return null
