@@ -177,6 +177,7 @@ class Builder {
 
     const targets = plan.map(b => ({ pos: this.toWorld(b, origin, dir), item: b.block || mats[b.role], done: false, tries: 0 }))
       .filter(t => t.item)
+    this.lastTargets = targets
     log.info(`Building ${type} at ${origin} with ${targets.length} blocks, mats`, mats)
     onProgress({ stage: 'start', total: targets.length, origin, mats, missing })
 

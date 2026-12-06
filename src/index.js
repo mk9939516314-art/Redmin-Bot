@@ -9,6 +9,9 @@ const Controller = require('./controller')
 const log = require('./log')
 
 const env = process.env
+let fileKey = ''
+try { fileKey = require('fs').readFileSync(require('path').join(__dirname, 'ai.key'), 'utf8').trim() } catch (e) {}
+if (!env.AI_API_KEY && fileKey) env.AI_API_KEY = fileKey
 const cfg = {
   host: env.MC_HOST || 'paid34.skilloraclouds.com',
   port: parseInt(env.MC_PORT || '25589'),
@@ -21,6 +24,8 @@ const cfg = {
   aiKey: env.AI_API_KEY || '',
   aiBaseUrl: env.AI_BASE_URL || (/^(AQ\.|AIza)/.test(env.AI_API_KEY || '') ? 'https://generativelanguage.googleapis.com/v1beta/openai' : 'https://api.groq.com/openai/v1'),
   aiModel: env.AI_MODEL || (/^(AQ\.|AIza)/.test(env.AI_API_KEY || '') ? 'gemini-2.5-flash' : 'openai/gpt-oss-120b'),
+  base: (env.BASE_COORDS || '18,64,-94').split(',').map(Number),
+  exploreMinutes: parseFloat(env.EXPLORE_MINUTES || '5'),
   owners: (env.OWNERS || 'RedshotOG').toLowerCase().split(',').map(s => s.trim()).filter(Boolean),
   protect: !/^(0|false|no)$/i.test(env.PROTECT || 'true'),
   invisible: /^(1|true|yes)$/i.test(env.INVISIBLE || 'false'),

@@ -7,6 +7,7 @@ const Builder = require('./builder')
 const Gatherer = require('./gatherer')
 const Miner = require('./miner')
 const Agent = require('./agent')
+const Life = require('./life')
 const log = require('./log')
 
 class Controller {
@@ -17,6 +18,7 @@ class Controller {
     this.gatherer = new Gatherer(bot)
     this.miner = new Miner(bot)
     this.agent = new Agent(this, cfg)
+    this.life = new Life(this)
     this.lastRequester = ''
     this.opOk = null
     this.task = null // { name, signal, promise }
@@ -47,6 +49,7 @@ class Controller {
     this.idleTimer = setInterval(() => this.idleTick().catch(e => log.debug('idle', e.message)), 1000)
     if (process.env.TEST_SCRIPT && !this._scripted) { this._scripted = true; try { const l = JSON.parse(process.env.TEST_SCRIPT); setTimeout(() => this.runScript(l).catch(e => log.error('script', e.stack)), 8000) } catch (e) { log.error('bad TEST_SCRIPT') } }
     setTimeout(() => this.protect(), 4000)
+    this.life.start()
     if (!this.survTimer) this.survTimer = setInterval(() => this.survivalTick().catch(e => log.debug('surv', e.message)), 700)
     clearInterval(this.idleAgentTimer)
     if (this.cfg.autonomy) this.idleAgentTimer = setInterval(() => { if (!this.task && Date.now() - this.lastChatAt > 120000) this.agent.idle('Nobody asked for anything. If you feel like it, do something useful or fun like a normal player (mine, collect wood, explore nearby, check on players); otherwise do nothing.') }, this.cfg.autonomyMinutes * 60000)

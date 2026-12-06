@@ -109,6 +109,7 @@ class Bot extends EventEmitter {
       const e = this.mobs.get(String(p.runtime_entity_id)) || this.players.get(String(p.runtime_entity_id))
       if (e) e.pos = new Vec3(p.position.x, p.position.y - (e.username ? EYE : 0), p.position.z)
     })
+    cl.on('set_time', p => { this.dayTime = Number(p.time) })
     cl.on('set_health', p => { this.health = p.health })
     cl.on('update_attributes', p => {
       if (BigInt(p.runtime_entity_id) !== BigInt(this.runtimeId)) return
@@ -363,6 +364,7 @@ class Bot extends EventEmitter {
         this.pos = new Vec3(this.pos.x, ny, this.pos.z); this.physics.vel.set(0, 0, 0)
       }
     }
+    if (this.physics.inWater && !this.controls.sneak) this.controls.jump = true // float / swim up
     if (!this.dead && loaded) {
       this.pos = this.physics.step(this.pos, { ...this.controls, yaw: this.yaw })
     }
@@ -499,6 +501,7 @@ class Bot extends EventEmitter {
 
   // ───────────────────────── players ─────────────────────────
   findPlayer (name) {
+    name = this.resolveName(name) || name
     if (!name) return null
     const n = name.toLowerCase()
     for (const p of this.players.values()) if (p.username.toLowerCase() === n) return p
@@ -515,7 +518,45 @@ class Bot extends EventEmitter {
     return best
   }
 
-  onlinePlayers () { return [...new Set(this.playerList.values())].filter(n => n !== this.cfg.username) }
+  onlinePlayers () {
+    const names = new Set(this.playerList.values())
+    for (const p of this.players.values()) names.add(p.username)
+    return [...names].filter(n => n && n !== this.cfg.username)
+  }
+
+  isNight () { const t = (this.dayTime || 0) % 24000; return t >= 12600 && t < 23400 }
+
+  // "redshot" -> "RedshotOG": exact, prefix, substring, then small typo distance
+  resolveName (input) {
+    const q = String(input || '').replace(/§./g, '').trim().toLowerCase()
+    if (!q) return null
+    const names = this.onlinePlayers()
+    for (const f of [n => n.toLowerCase() === q, n => n.toLowerCase().startsWith(q), n => n.toLowerCase().includes(q), n => q.includes(n.toLowerCase())]) {
+      const m = names.find(f); if (m) return m
+    }
+    const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length] }
+    const best = names.map(n => [n, lev(q, n.toLowerCase().slice(0, q.length + 1))]).sort((a, b) => a[1] - b[1])[0]
+    return best && best[1] <= 2 ? best[0] : null
+  }
+
+  // right-click a block (open chest, sleep in bed, press button...)
+  async useBlock (pos) {
+    pos = new Vec3(pos.x, pos.y, pos.z).floored()
+    this.lookAt(new Vec3(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5))
+    await this.waitTicks(2)
+    const slot = this.selectedSlot
+    this.client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [],
+        transaction_data: {
+          action_type: 'click_block', trigger_type: 'player_input', block_position: { x: pos.x, y: pos.y, z: pos.z }, face: 1,
+          hotbar_slot: slot, hand: 'main_hand', held_item: this.toItemV4(this.inventory[slot]),
+          player_pos: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z }, click_pos: { x: 0.5, y: 0.5, z: 0.5 },
+          block_runtime_id: this.world.getBlockStateId ? this.world.getBlockStateId(pos) : 0, client_prediction: 'success', client_cooldown_state: 'off'
+        }
+      }
+    })
+  }
 
   // ───────────────────────── chat ─────────────────────────
   chat (message) {

@@ -3,6 +3,7 @@
 const { Vec3 } = require('vec3')
 const Miner = require('./miner')
 
+let _bot = null
 const clean = (s) => String(s || '').replace(/[^\w .-]/g, '').trim().slice(0, 32)
 const q = (name) => '"' + clean(name) + '"'
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d }
@@ -23,6 +24,7 @@ const DEFS = [
   ['eat', 'Eat food from your inventory.', {}, []],
   ['attack_mobs', 'Fight hostile mobs near you (default) so you can protect yourself/others.', {}, []],
   ['build', 'Build a structure using blocks from inventory (gathers materials if needed). structure: house|tower|wall|floor|pyramid|pillar|bridge', { structure: 'string', width: 'number', length: 'number', height: 'number', material: 'string' }, ['structure']],
+  ['sleep', 'Go to your bed and sleep (works at night).', {}, []],
   ['sethome', 'Remember current position as home.', {}, []],
   ['go_home', 'Walk to saved home.', {}, []],
   ['rescue_player', 'Rescue a player who is stuck/trapped/lost/in danger: teleports them to a safe surface spot (needs OP). Non-owners can only rescue themselves.', { player: 'string' }, ['player']],
@@ -45,6 +47,7 @@ function defs () {
 
 async function run (c, name, args, ctx) {
   const b = c.bot
+  for (const k of ['player', 'to_player']) if (args && args[k]) args[k] = b.resolveName(args[k]) || args[k]
   const isOwner = ctx.owner
   const me = ctx.requester
   const only = (p) => isOwner || !p || clean(p).toLowerCase() === String(me).toLowerCase()
@@ -130,6 +133,7 @@ async function run (c, name, args, ctx) {
       await c.execute({ type: 'build', structure: args.structure, width: w, length: l, height: h, material: args.material }, me)
       return 'build started'
     }
+    case 'sleep': c.life.sleepNow(); return 'going to sleep in a bed if one is known'
     case 'sethome': await c.execute({ type: 'sethome' }, me); return 'home set'
     case 'go_home': await c.execute({ type: 'home' }, me); return 'going home'
     case 'rescue_player': {
