@@ -51,6 +51,10 @@ class Bot extends EventEmitter {
     this.dimension = 0
     this.hashes = false
     this.lastCorrection = 0
+    this.posKnown = false
+    this.foods = 20
+    this.mobs = new Map()
+    this.cmdWaiters = []
   }
 
   // ───────────────────────── connection ─────────────────────────
@@ -90,6 +94,7 @@ class Bot extends EventEmitter {
     cl.on('correct_player_move_prediction', p => {
       if (p.prediction_type !== 'player') return
       this.pos = new Vec3(p.position.x, p.position.y - EYE, p.position.z)
+      this.posKnown = true
       this.physics.vel.set(p.delta.x, p.delta.y, p.delta.z)
       this.lastCorrection = Date.now()
     })
@@ -183,6 +188,7 @@ class Bot extends EventEmitter {
   onStartGame (p) {
     this.runtimeId = p.runtime_entity_id
     this.pos = new Vec3(p.player_position.x, p.player_position.y - EYE, p.player_position.z)
+    this.posKnown = p.player_position.y < 1000
     this.pitch = p.rotation?.x || 0
     this.yaw = p.rotation?.z || 0
     this.dimension = p.dimension === 'overworld' ? 0 : p.dimension === 'nether' ? 1 : p.dimension === 'the_end' ? 2 : Number(p.dimension) || 0
@@ -208,6 +214,8 @@ class Bot extends EventEmitter {
     this.closed = false
     log.info('✅ Spawned in the world!')
     clearInterval(this.tickTimer)
+    clearInterval(this.statusTimer)
+    this.statusTimer = setInterval(() => log.info(`[status] pos=${this.pos && this.pos.floored()} known=${this.posKnown} chunks=${this.world.columns.size} ground=${this.physics.onGround} hp=${this.health} corr=${Date.now() - this.lastCorrection < 5000}`), 10000)
     this.tickTimer = setInterval(() => { try { this.tick() } catch (e) { log.error('tick', e.stack) } }, 50)
     this.emit('spawn')
   }
@@ -243,6 +251,7 @@ class Bot extends EventEmitter {
   onMovePlayer (p) {
     if (BigInt(p.runtime_id) === BigInt(this.runtimeId)) {
       this.pos = new Vec3(p.position.x, p.position.y - EYE, p.position.z)
+      this.posKnown = true
       this.physics.vel.set(0, 0, 0)
       if (p.mode === 'teleport' || p.mode === 'reset') this.queueAction('handled_teleport')
       return
@@ -294,6 +303,14 @@ class Bot extends EventEmitter {
     this.tickCount++
     const before = this.pos.clone()
     const loaded = this.world.isLoaded(this.pos)
+    if (!this.posKnown) {
+      // server gave the "unresolved spawn" height (~32767): find the surface ourselves like the real client does
+      if (loaded && (this.tickCount % 20n === 0n)) {
+        const g = this.world.groundY(Math.floor(this.pos.x), Math.floor(this.pos.z), this.world.maxY - 1)
+        if (g !== null) { this.pos = new Vec3(this.pos.x, g + 1, this.pos.z); this.posKnown = true; log.info('Found ground at y=' + (g + 1)) }
+      }
+      return
+    }
     if (!this.dead && loaded) {
       this.pos = this.physics.step(this.pos, { ...this.controls, yaw: this.yaw })
     }

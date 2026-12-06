@@ -39,7 +39,19 @@ class Controller {
   onSpawn () {
     clearInterval(this.idleTimer)
     this.idleTimer = setInterval(() => this.idleTick().catch(e => log.debug('idle', e.message)), 1000)
+    if (process.env.TEST_SCRIPT && !this._scripted) { this._scripted = true; try { const l = JSON.parse(process.env.TEST_SCRIPT); setTimeout(() => this.runScript(l).catch(e => log.error('script', e.stack)), 8000) } catch (e) { log.error('bad TEST_SCRIPT') } }
     if (this.cfg.greet) setTimeout(() => this.bot.chat(this.cfg.greet), 4000)
+  }
+
+  // run a list of actions one after another (used by live tests: TEST_SCRIPT env)
+  async runScript (list) {
+    for (const a of list) {
+      log.info('[script]', JSON.stringify(a))
+      await this.execute(a, 'script')
+      await new Promise(r => setTimeout(r, 300))
+      while (this.task) await new Promise(r => setTimeout(r, 500))
+    }
+    log.info('[script] done')
   }
 
   shutdown () { clearInterval(this.idleTimer); this.stopTask() }
