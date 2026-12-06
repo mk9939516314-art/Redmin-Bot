@@ -110,9 +110,10 @@ class Bot extends EventEmitter {
       this.items.set(String(p.entity_id_self), { id, name: it ? it.name : '?', pos: new Vec3(p.position.x, p.position.y, p.position.z) })
     })
     cl.on('player_list', p => {
-      const r = p.records
-      if (r.type === 'add') for (const e of r.records) this.playerList.set(e.uuid, e.username)
-      else for (const e of r.records) this.playerList.delete(e.uuid)
+      const r = p.records || {}
+      const list = Array.isArray(r.records) ? r.records : (Array.isArray(r) ? r : [])
+      if (r.type === 'add') for (const e of list) { if (e && e.uuid) this.playerList.set(e.uuid, e.username) }
+      else for (const e of list) { if (e && e.uuid) this.playerList.delete(e.uuid) }
     })
     cl.on('text', p => this.onText(p))
     cl.on('inventory_content', p => {
