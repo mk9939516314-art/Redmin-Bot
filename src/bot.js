@@ -80,7 +80,7 @@ class Bot extends EventEmitter {
       }
     })
     const cl = this.client
-    cl.on('start_game', p => { this.onStartGame(p); try { cl.write('request_chunk_radius', { chunk_radius: this.opts.viewDistance || 8, max_radius: this.opts.viewDistance || 8 }) } catch (e) { log.warn('chunk radius req failed: ' + e.message) } })
+    cl.on('start_game', p => { this.onStartGame(p); try { cl.write('request_chunk_radius', { chunk_radius: 8, max_radius: 8 }) } catch (e) { log.warn('chunk radius req failed: ' + e.message) } })
     cl.on('item_registry', p => this.onItemRegistry(p))
     cl.on('spawn', () => this.onSpawn())
     cl.on('level_chunk', p => this.onLevelChunk(p).catch(e => log.debug('chunk err', e.message)))
