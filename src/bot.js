@@ -109,6 +109,10 @@ class Bot extends EventEmitter {
       const e = this.mobs.get(String(p.runtime_entity_id)) || this.players.get(String(p.runtime_entity_id)) || this.itemByRuntime(p.runtime_entity_id)
       if (e) e.pos = new Vec3(p.position.x, p.position.y - (e.username ? EYE : 0), p.position.z)
     })
+    cl.on('network_chunk_publisher_update', p => {
+      this.serverPos = p.coordinates
+      if (Date.now() - (this._pubLog || 0) > 3000) { this._pubLog = Date.now(); const c = p.coordinates; log.info(`[sync] server thinks we are at (${c.x}, ${c.y}, ${c.z}); we think ${this.pos && this.pos.floored()} (${this.pos ? Math.round(Math.hypot(c.x - this.pos.x, c.z - this.pos.z)) : '?'} blocks apart)`) }
+    })
     cl.on('set_time', p => { this.dayTime = Number(p.time) })
     cl.on('set_health', p => { this.health = p.health })
     cl.on('update_attributes', p => {
