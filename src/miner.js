@@ -83,12 +83,17 @@ class Miner {
 
   async pickup (signal, maxDist = 6) {
     const bot = this.bot
-    await bot.waitTicks(4)
-    for (const it of [...bot.items.values()]) {
+    await bot.waitTicks(12) // let drops fall to the ground
+    const list = [...bot.items.entries()].filter(([, it]) => Math.hypot(it.pos.x - bot.pos.x, it.pos.z - bot.pos.z) <= maxDist + 4)
+      .sort((a, b) => a[1].pos.distanceTo(bot.pos) - b[1].pos.distanceTo(bot.pos)).slice(0, 12)
+    for (const [uid, it] of list) {
       if (signal.aborted) break
-      if (it.pos.distanceTo(bot.pos) > maxDist) continue
-      await bot.goto(it.pos, 0.7, { signal, timeoutMs: 5000 }).catch(() => {})
-      await bot.waitTicks(3)
+      const x = Math.floor(it.pos.x); const z = Math.floor(it.pos.z)
+      const g = bot.world.groundY(x, z, Math.floor(it.pos.y) + 1)
+      const dest = new (require('vec3').Vec3)(x + 0.5, (g === null ? it.pos.y : g + 1), z + 0.5)
+      await bot.goto(dest, 0.6, { signal, timeoutMs: 8000 }).catch(() => {})
+      await bot.waitTicks(6)
+      bot.items.delete(uid) // picked up (or gone): stop chasing it
     }
   }
 
