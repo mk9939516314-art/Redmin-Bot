@@ -215,7 +215,7 @@ class Bot extends EventEmitter {
     log.info('✅ Spawned in the world!')
     clearInterval(this.tickTimer)
     clearInterval(this.statusTimer)
-    this.statusTimer = setInterval(() => log.info(`[status] pos=${this.pos && this.pos.floored()} known=${this.posKnown} chunks=${this.world.columns.size} ground=${this.physics.onGround} hp=${this.health} corr=${Date.now() - this.lastCorrection < 5000}`), 10000)
+    this.statusTimer = setInterval(() => log.info(`[status] pos=${this.pos && this.pos.floored()} known=${this.posKnown} chunks=${this.world.columns.size} ground=${this.physics.onGround} hp=${this.health} corr=${Date.now() - this.lastCorrection < 5000} sub=${JSON.stringify(this.subStats || {})} lvl=${JSON.stringify(this.lvlStats || {})} col=${this.world.groundY(Math.floor(this.pos.x), Math.floor(this.pos.z), 320)}`), 10000)
     this.tickTimer = setInterval(() => { try { this.tick() } catch (e) { log.error('tick', e.stack) } }, 50)
     this.emit('spawn')
   }
@@ -223,6 +223,7 @@ class Bot extends EventEmitter {
   async onLevelChunk (p) {
     const col = this.world.newColumn(p.x, p.z)
     const count = p.sub_chunk_count
+    this.lvlStats = this.lvlStats || {}; this.lvlStats['c' + count] = (this.lvlStats['c' + count] || 0) + 1
     if (count === -1 || count === -2) {
       try { await col.networkDecodeNoCache(p.payload, count) } catch (e) {}
       const total = count === -2 ? p.highest_subchunk_count : (this.world.maxY - this.world.minY) >> 4
@@ -242,8 +243,10 @@ class Bot extends EventEmitter {
       const cx = p.origin.x + e.dx; const cy = p.origin.y + e.dy; const cz = p.origin.z + e.dz
       const col = this.world.getColumn(cx, cz)
       if (!col) continue
+      this.subStats = this.subStats || {}
+      this.subStats[e.result] = (this.subStats[e.result] || 0) + 1
       if (e.result === 'success' && e.payload) {
-        try { await col.networkDecodeSubChunkNoCache(cy, e.payload) } catch (err) { log.debug('decode sub', err.message) }
+        try { await col.networkDecodeSubChunkNoCache(cy, e.payload); this.subStats.decoded = (this.subStats.decoded || 0) + 1 } catch (err) { this.subStats.err = (this.subStats.err || 0) + 1; this.subStats.lastErr = err.message.slice(0, 80) }
       }
     }
   }
