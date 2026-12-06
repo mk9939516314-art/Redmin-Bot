@@ -30,6 +30,7 @@ jobs:
         env:
           RUN_MINUTES: ${{ github.event.inputs.minutes }}
           EXPLORE_MINUTES: '0.3'
+          AUTONOMY: 'false'
           TEST_SCRIPT: ${{ github.event.inputs.script }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           MC_HOST: ${{ vars.MC_HOST || 'paid34.skilloraclouds.com' }}
