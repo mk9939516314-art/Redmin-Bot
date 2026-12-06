@@ -52,6 +52,7 @@ class Bot extends EventEmitter {
     this.hashes = false
     this.lastCorrection = 0
     this.posKnown = false
+    this.subReady = new Set()
     this.foods = 20
     this.mobs = new Map()
     this.cmdWaiters = []
@@ -250,6 +251,7 @@ class Bot extends EventEmitter {
       const cx = p.origin.x + e.dx; const cy = p.origin.y + e.dy; const cz = p.origin.z + e.dz
       const col = this.world.getColumn(cx, cz)
       if (!col) continue
+      this.subReady.add(cx + ',' + cz)
       this.subStats = this.subStats || {}
       this.subStats[e.result] = (this.subStats[e.result] || 0) + 1
       if (e.result === 'success' && e.payload) {
@@ -322,10 +324,27 @@ class Bot extends EventEmitter {
       }
       return
     }
+    const ready = this.subReady.has((Math.floor(this.pos.x) >> 4) + ',' + (Math.floor(this.pos.z) >> 4))
+    if (!ready) { this.sendInput(before); return }
+    // embedded in solid blocks (e.g. fell before terrain arrived)? pop up to free space
+    {
+      const fx = Math.floor(this.pos.x); const fz = Math.floor(this.pos.z)
+      let y = Math.floor(this.pos.y + 0.01)
+      const solidAt = (yy) => { const b = this.world.getBlock({ x: fx, y: yy, z: fz }); return b && b.solid }
+      if (solidAt(y) || solidAt(y + 1)) {
+        let ny = y; while (ny < this.world.maxY - 2 && (solidAt(ny) || solidAt(ny + 1))) ny++
+        log.info('Unstuck: was inside blocks at y=' + y + ', moving to y=' + ny)
+        this.pos = new Vec3(this.pos.x, ny, this.pos.z); this.physics.vel.set(0, 0, 0)
+      }
+    }
     if (!this.dead && loaded) {
       this.pos = this.physics.step(this.pos, { ...this.controls, yaw: this.yaw })
     }
     this.emit('physicsTick')
+    this.sendInput(before)
+  }
+
+  sendInput (before) {
     const delta = this.pos.minus(before)
     const input = []
     if (this.controls.forward) input.push('up')
