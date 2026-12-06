@@ -157,6 +157,7 @@ class Bot extends EventEmitter {
       this._wins = this._wins || new Set(); if (!this._wins.has(String(p.window_id))) { this._wins.add(String(p.window_id)); log.debug('inventory_content window', p.window_id, (p.input || []).length) }
       if (w !== 'inventory' && w !== 'hotbar') return
       ;(p.input || []).forEach((it, i) => { if (i < 36) this.inventory[i] = it && it.network_id ? it : null })
+      log.info(`[inv] content window=${p.window_id} nonEmpty=${(p.input || []).filter(i => i && i.network_id).length}`)
       this.emit('inventory')
     })
     cl.on('inventory_slot', p => {

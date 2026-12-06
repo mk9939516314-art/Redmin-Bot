@@ -80,6 +80,7 @@ class Controller {
       nearbyPlayers: [...b.players.values()].filter(p => p.pos.distanceTo(b.pos) < 40).map(p => `${p.username} (${Math.round(p.pos.distanceTo(b.pos))}m)`),
       online: b.onlinePlayers(),
       hunger: b.foods,
+      rawSlots: b.inventory.map((it, i) => it ? `${i}:${it.network_id}x${it.count}` : null).filter(Boolean).join(' '),
       opPowers: this.opOk,
       nearbyHostileMobs: b.hostileMobs(16).slice(0, 5).map(m => `${m.type} (${Math.round(m.pos.distanceTo(b.pos))}m)`),
       home: this.saved.home || null
