@@ -224,6 +224,13 @@ class Bot extends EventEmitter {
     const col = this.world.newColumn(p.x, p.z)
     const count = p.sub_chunk_count
     this.lvlStats = this.lvlStats || {}; this.lvlStats['c' + count] = (this.lvlStats['c' + count] || 0) + 1
+    this.lvlStats.maxPay = Math.max(this.lvlStats.maxPay || 0, p.payload ? p.payload.length : 0)
+    if (!this._probed && count === 0 && this.dimension === 0 && Math.abs(p.x - (Math.floor(this.pos.x) >> 4)) <= 0 && Math.abs(p.z - (Math.floor(this.pos.z) >> 4)) <= 0) {
+      this._probed = true
+      const reqs = []; for (let i = -4; i < 20; i++) reqs.push({ x: 0, y: i, z: 0 })
+      log.info('[probe] requesting subchunks for spawn column, payload=' + (p.payload ? p.payload.length : 0))
+      this.client.queue('subchunk_request', { dimension: this.dimension, origin: { x: p.x, y: 0, z: p.z }, requests: reqs })
+    }
     if (count === -1 || count === -2) {
       try { await col.networkDecodeNoCache(p.payload, count) } catch (e) {}
       const total = count === -2 ? p.highest_subchunk_count : (this.world.maxY - this.world.minY) >> 4
