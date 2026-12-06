@@ -391,6 +391,10 @@ class Bot extends EventEmitter {
     if (!this.controls.jump && this._wasJump) input.push('jump_released_raw')
     if (this.controls.sprint && this.controls.forward) input.push('sprinting', 'sprint_down')
     if (this.physics.horizontalCollision) input.push('horizontal_collision')
+    if (this.controls.sneak) input.push('sneaking', 'sneak_down', 'want_down')
+    if (this.controls.sneak && !this._wasSneak) input.push('start_sneaking')
+    if (!this.controls.sneak && this._wasSneak) input.push('stop_sneaking')
+    this._wasSneak = !!this.controls.sneak
     this._wasJump = this.controls.jump
     const blockActions = this.pendingBlockActions.splice(0)
     if (blockActions.length) input.push('block_action')
