@@ -21,3 +21,12 @@ if (!canLoad('raknet-native')) {
   const m = new Module(fake); m.filename = fake; m.loaded = true; m.exports = impl
   require.cache[fake] = m
 }
+
+// Register the 'tcpframe' backend: wrap bedrock-protocol's rak.js loader before client.js captures it.
+{
+  const rakPath = require.resolve('bedrock-protocol/src/rak')
+  const orig = require(rakPath)
+  const { TcpFrameClient } = require('./tcp-transport')
+  const wrapped = (backend) => backend === 'tcpframe' ? { RakClient: TcpFrameClient, RakServer: null } : orig(backend)
+  require.cache[rakPath].exports = wrapped
+}

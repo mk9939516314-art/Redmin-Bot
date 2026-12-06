@@ -27,7 +27,8 @@ func env(k, def string) string {
 
 func main() {
 	remote := flag.String("remote", env("BRIDGE_REMOTE", ""), "server signalling URL, e.g. http://host:port")
-	local := flag.String("local", env("BRIDGE_LOCAL", "127.0.0.1:19132"), "local RakNet address for the bot")
+	local := flag.String("local", env("BRIDGE_LOCAL", "127.0.0.1:19140"), "local address for the bot")
+	localNet := flag.String("localnet", env("BRIDGE_LOCALNET", "tcpframe"), "local transport: tcpframe or raknet")
 	flag.Parse()
 	if *remote == "" {
 		host := env("MC_HOST", "paid34.skilloraclouds.com")
@@ -39,12 +40,12 @@ func main() {
 	}
 	fixDNS()
 	log.SetFlags(log.Ltime)
-	log.Printf("[bridge] bot -> %s (RakNet)  |  server -> %s (NetherNet)", *local, *remote)
+	log.Printf("[bridge] bot -> %s (%s)  |  server -> %s (NetherNet)", *local, *localNet, *remote)
 
 	listener, err := minecraft.ListenConfig{
 		AuthenticationDisabled: true,
 		StatusProvider:         minecraft.NewStatusProvider("Redmin bridge", "Redmin"),
-	}.Listen("raknet", *local)
+	}.Listen(*localNet, *local)
 	if err != nil {
 		log.Fatalf("[bridge] listen failed: %v", err)
 	}

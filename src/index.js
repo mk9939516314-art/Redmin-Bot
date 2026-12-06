@@ -15,7 +15,7 @@ const cfg = {
   username: env.BOT_NAME || 'Redmin',
   version: env.MC_VERSION || '1.26.60',
   offline: !/^(0|false|no)$/i.test(env.OFFLINE_MODE || 'true'),
-  raknetBackend: env.RAKNET_BACKEND || ((env.TRANSPORT || 'nethernet').toLowerCase() === 'nethernet' ? 'jsp-raknet' : pickRaknet()),
+  raknetBackend: env.RAKNET_BACKEND || ((env.TRANSPORT || 'nethernet').toLowerCase() === 'nethernet' ? 'tcpframe' : pickRaknet()),
   authFolder: path.resolve(env.AUTH_FOLDER || path.join(__dirname, '..', 'auth')),
   dataFolder: path.resolve(env.DATA_FOLDER || path.join(__dirname, '..', 'data')),
   aiKey: env.AI_API_KEY || '',
@@ -53,7 +53,7 @@ if (TRANSPORT === 'nethernet') {
   if (!bin) {
     log.error('Bridge binary nahi mila (bin/ folder). run.sh use karo, wo khud download karta hai.')
   } else {
-    const local = env.BRIDGE_LOCAL || '127.0.0.1:19132'
+    const local = env.BRIDGE_LOCAL || '127.0.0.1:19140'
     const startBridge = () => {
       bridgeProc = spawn(bin, ['-remote', `http://${cfg.host}:${cfg.port}`, '-local', local], { stdio: ['ignore', 'pipe', 'pipe'] })
       const pipe = (d) => String(d).split('\n').filter(Boolean).forEach(l => log.info(l.replace(/^\d\d:\d\d:\d\d /, '')))
