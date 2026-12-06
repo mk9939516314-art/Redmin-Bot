@@ -23,7 +23,7 @@ const cfg = {
   dataFolder: path.resolve(env.DATA_FOLDER || path.join(__dirname, '..', 'data')),
   aiKey: env.AI_API_KEY || '',
   aiBaseUrl: env.AI_BASE_URL || (/^(AQ\.|AIza)/.test(env.AI_API_KEY || '') ? 'https://generativelanguage.googleapis.com/v1beta/openai' : 'https://api.groq.com/openai/v1'),
-  aiModel: env.AI_MODEL || (/^(AQ\.|AIza)/.test(env.AI_API_KEY || '') ? 'gemini-2.5-flash' : 'openai/gpt-oss-120b'),
+  aiModel: env.AI_MODEL || (/^(AQ\.|AIza)/.test(env.AI_API_KEY || '') ? 'gemini-3.5-flash-lite' : 'openai/gpt-oss-120b'),
   base: (env.BASE_COORDS || '18,64,-94').split(',').map(Number),
   exploreMinutes: parseFloat(env.EXPLORE_MINUTES || '5'),
   owners: (env.OWNERS || 'RedshotOG').toLowerCase().split(',').map(s => s.trim()).filter(Boolean),

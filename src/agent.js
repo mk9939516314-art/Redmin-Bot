@@ -93,6 +93,18 @@ Messages arrive as "[chat] name: text" (owner has [OWNER] too), or "[event] ..."
     this.trim()
   }
 
+  // model retired/unknown → ask the API which models exist and pick a cheap fast one
+  async pickModel () {
+    try {
+      const r = await fetch(this.cfg.aiBaseUrl.replace(/\/$/, '') + '/models', { headers: { Authorization: 'Bearer ' + this.cfg.aiKey } })
+      if (!r.ok) return false
+      const ids = ((await r.json()).data || []).map(m => String(m.id).replace(/^models\//, ''))
+      const pref = [/flash-lite/, /flash/, /pro/]
+      for (const re of pref) { const m = ids.filter(i => re.test(i) && /gemini/.test(i) && !/image|tts|audio|live|embed|vision|thinking-exp|preview-0/.test(i)).sort().reverse()[0]; if (m && m !== this.cfg.aiModel) { log.info('AI model switched to ' + m); this.cfg.aiModel = m; return true } }
+    } catch (e) {}
+    return false
+  }
+
   async call (messages, retry = 0) {
     const body = { model: this.cfg.aiModel, temperature: 0.7, messages, tools: this.tools, tool_choice: 'auto' }
     try {
@@ -101,6 +113,7 @@ Messages arrive as "[chat] name: text" (owner has [OWNER] too), or "[event] ..."
       const t = setTimeout(() => ctrl.abort(), 40000)
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.cfg.aiKey }, body: JSON.stringify(body), signal: ctrl.signal }).finally(() => clearTimeout(t))
       if (res.status === 429 && retry < 2) { await new Promise(r => setTimeout(r, 8000 * (retry + 1))); return this.call(messages, retry + 1) }
+      if (res.status === 404 && retry < 2 && await this.pickModel()) return this.call(messages, retry + 1)
       if (!res.ok) { log.warn('AI API error', res.status, (await res.text()).slice(0, 300)); return null }
       const j = await res.json()
       return j.choices?.[0]?.message || null
