@@ -231,7 +231,7 @@ class Bot extends EventEmitter {
       log.info('[probe] requesting subchunks for spawn column, payload=' + (p.payload ? p.payload.length : 0))
       this.client.queue('subchunk_request', { dimension: this.dimension, origin: { x: p.x, y: 0, z: p.z }, requests: reqs })
     }
-    if (count === -1 || count === -2) {
+    if (count === -1 || count === -2 || count === 0 || count > 1000) {
       try { await col.networkDecodeNoCache(p.payload, count) } catch (e) {}
       const total = count === -2 ? p.highest_subchunk_count : (this.world.maxY - this.world.minY) >> 4
       const minCY = this.world.minY >> 4
