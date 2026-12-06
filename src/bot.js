@@ -148,7 +148,7 @@ class Bot extends EventEmitter {
       const n = pk && pk.data && pk.data.name
       if (n && /inv|slot|container|hotbar|stack|creative|mob_equip|player_armor/.test(n)) {
         this._pn = this._pn || {}; this._pn[n] = (this._pn[n] || 0) + 1
-        if (this._pn[n] <= 3) log.info('[pkt] ' + n + ' ' + JSON.stringify(pk.data.params, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 300))
+        if (this._pn[n] <= 0) log.info('[pkt] ' + n + ' ' + JSON.stringify(pk.data.params, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 300))
       }
     })
     cl.on('add_item_entity', p => {
@@ -179,6 +179,18 @@ class Bot extends EventEmitter {
       if (this._slotLogs <= 12) log.info(`[inv] slot packet window=${p.window_id} slot=${p.slot} item=${this.itemName(p.item) || 'empty'} x${p.item && p.item.count}`)
       if ((w !== 'inventory' && w !== 'hotbar') || p.slot < 0 || p.slot >= 36) return
       this.inventory[p.slot] = p.item && p.item.network_id ? p.item : null
+      this.emit('inventory')
+    })
+    cl.on('inventory_transaction', p => {
+      const t = p.transaction
+      if (!t || t.transaction_type !== 'normal') return
+      for (const a of t.actions || []) {
+        if (a.source_type !== 'container') continue
+        const w = winId(a.window_id)
+        if ((w !== 'inventory' && w !== 'hotbar') || a.slot < 0 || a.slot >= 36) continue
+        this.inventory[a.slot] = a.new_item && a.new_item.network_id && a.new_item.count > 0 ? a.new_item : null
+        log.info(`[inv] txn slot=${a.slot} item=${this.itemName(a.new_item) || 'empty'} x${a.new_item && a.new_item.count}`)
+      }
       this.emit('inventory')
     })
     cl.on('item_stack_response', p => {
