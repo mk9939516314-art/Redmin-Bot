@@ -143,7 +143,14 @@ class Bot extends EventEmitter {
       for (const m of [this.players, this.mobs]) for (const [k, v] of m) if (v.uniqueId === uid) m.delete(k)
       this.items.delete(uid)
     })
-    cl.on('take_item_entity', p => log.info('[item] take_item_entity runtime=' + p.runtime_entity_id + ' target=' + p.target))
+    cl.on('take_item_entity', p => log.info('[item] take_item_entity runtime=' + p.runtime_entity_id + ' target=' + p.target + ' me=' + this.runtimeId))
+    cl.on('packet', pk => {
+      const n = pk && pk.data && pk.data.name
+      if (n && /inv|slot|container|hotbar|stack|creative|mob_equip|player_armor/.test(n)) {
+        this._pn = this._pn || {}; this._pn[n] = (this._pn[n] || 0) + 1
+        if (this._pn[n] <= 3) log.info('[pkt] ' + n + ' ' + JSON.stringify(pk.data.params, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 300))
+      }
+    })
     cl.on('add_item_entity', p => {
       log.info('[item] dropped item entity appeared at ' + new Vec3(p.position.x, p.position.y, p.position.z).floored())
       const id = String(p.runtime_entity_id)
