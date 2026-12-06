@@ -303,6 +303,7 @@ class Bot extends EventEmitter {
     this.tickCount++
     const before = this.pos.clone()
     const loaded = this.world.isLoaded(this.pos)
+    if (!this.posKnown && this.pos.y < 1000) { this.posKnown = true; log.info('Position resolved: ' + this.pos.floored()) }
     if (!this.posKnown) {
       // server gave the "unresolved spawn" height (~32767): find the surface ourselves like the real client does
       if (loaded && (this.tickCount % 20n === 0n)) {
