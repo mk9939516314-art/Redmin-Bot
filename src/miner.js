@@ -58,6 +58,7 @@ class Miner {
       const bn = bot.world.getBlock(target)?.name || blockName
       if (!this.hasTool(bn)) { noTool = bn; break }
       if (this.dangerous(target)) { failed.add(target.toString()); continue }
+      log.info(`[mine] target ${bn} ${target} dist ${Math.round(target.distanceTo(bot.pos))}`)
       if (!bot.canReach(target, 4.2)) {
         let ok = await bot.goto(target, 3, { signal, timeoutMs: 25000 })
         if (!ok && !bot.canReach(target, 4.4)) {
@@ -69,6 +70,7 @@ class Miner {
         if (!ok && !bot.canReach(target, 4.6)) { failed.add(target.toString()); continue }
       }
       const r = await bot.digBlock(target)
+      log.info(`[mine] ${bn} at ${target} -> ${r} (pos ${bot.pos.floored()})`)
       if (r !== 'ok') { failed.add(target.toString()); continue }
       dug++
       onDug(dug)
