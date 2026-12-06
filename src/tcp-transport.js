@@ -23,7 +23,7 @@ class TcpFrameClient extends EventEmitter {
         if (this.buf.length < 4 + n) break
         const frame = this.buf.subarray(4, 4 + n)
         this.buf = this.buf.subarray(4 + n)
-        try { this.onEncapsulated(Buffer.from(frame), 'tcpframe') } catch (e) { this.emit('error', e) }
+        try { this.onEncapsulated({ buffer: Buffer.from(frame) }, 'tcpframe') } catch (e) { this.emit('error', e) }
       }
     })
     const end = (reason) => { if (this.closed) return; this.closed = true; this.onCloseConnection(reason || 'tcp closed') }
