@@ -137,6 +137,7 @@ class Bot extends EventEmitter {
       for (const m of [this.players, this.mobs]) for (const [k, v] of m) if (v.uniqueId === uid) m.delete(k)
       this.items.delete(uid)
     })
+    cl.on('take_item_entity', p => log.info('[item] take_item_entity runtime=' + p.runtime_entity_id + ' target=' + p.target))
     cl.on('add_item_entity', p => {
       log.info('[item] dropped item entity appeared at ' + new Vec3(p.position.x, p.position.y, p.position.z).floored())
       const id = String(p.runtime_entity_id)
@@ -160,6 +161,8 @@ class Bot extends EventEmitter {
     })
     cl.on('inventory_slot', p => {
       const w = winId(p.window_id)
+      this._slotLogs = (this._slotLogs || 0) + 1
+      if (this._slotLogs <= 12) log.info(`[inv] slot packet window=${p.window_id} slot=${p.slot} item=${this.itemName(p.item) || 'empty'} x${p.item && p.item.count}`)
       if ((w !== 'inventory' && w !== 'hotbar') || p.slot < 0 || p.slot >= 36) return
       this.inventory[p.slot] = p.item && p.item.network_id ? p.item : null
       this.emit('inventory')

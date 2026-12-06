@@ -93,6 +93,7 @@ class Miner {
       const dest = new (require('vec3').Vec3)(x + 0.5, (g === null ? it.pos.y : g + 1), z + 0.5)
       await bot.goto(dest, 0.6, { signal, timeoutMs: 8000 }).catch(() => {})
       await bot.waitTicks(6)
+      log.info(`[pickup] item ${it.name} at ${it.pos.floored()} -> dest ${dest.floored()} bot now ${bot.pos.floored()} dist ${bot.pos.distanceTo(dest).toFixed(1)}`)
       bot.items.delete(uid) // picked up (or gone): stop chasing it
     }
   }
