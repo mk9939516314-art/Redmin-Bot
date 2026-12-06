@@ -149,14 +149,18 @@ class Bot extends EventEmitter {
       else for (const e of list) { if (e && e.uuid) this.playerList.delete(e.uuid) }
     })
     cl.on('text', p => this.onText(p))
+    const winId = (w) => (w === 0 || w === '0' ? 'inventory' : w === 122 || w === '122' ? 'hotbar' : w)
     cl.on('inventory_content', p => {
-      if (p.window_id !== 'inventory') return
-      p.input.forEach((it, i) => { if (i < 36) this.inventory[i] = it.network_id ? it : null })
+      const w = winId(p.window_id)
+      this._wins = this._wins || new Set(); if (!this._wins.has(String(p.window_id))) { this._wins.add(String(p.window_id)); log.debug('inventory_content window', p.window_id, (p.input || []).length) }
+      if (w !== 'inventory' && w !== 'hotbar') return
+      ;(p.input || []).forEach((it, i) => { if (i < 36) this.inventory[i] = it && it.network_id ? it : null })
       this.emit('inventory')
     })
     cl.on('inventory_slot', p => {
-      if (p.window_id !== 'inventory' || p.slot >= 36) return
-      this.inventory[p.slot] = p.item.network_id ? p.item : null
+      const w = winId(p.window_id)
+      if ((w !== 'inventory' && w !== 'hotbar') || p.slot < 0 || p.slot >= 36) return
+      this.inventory[p.slot] = p.item && p.item.network_id ? p.item : null
       this.emit('inventory')
     })
     cl.on('item_stack_response', p => {
