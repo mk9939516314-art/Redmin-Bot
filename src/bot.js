@@ -224,6 +224,7 @@ class Bot extends EventEmitter {
     this.gamemode = p.player_gamemode
     this.hashes = !!p.block_network_ids_are_hashes
     this.tickCount = BigInt(p.current_tick || 0)
+    this._startGameAt = Date.now()
     // keep current item palette until item_registry arrives (newer versions send items separately)
     const items = (p.itemstates && p.itemstates.length) ? p.itemstates : this.registry.itemsArray.map(i => ({ name: 'minecraft:' + i.name, runtime_id: i.id }))
     this.registry.handleStartGame({ itemstates: items, block_network_ids_are_hashes: this.hashes })
@@ -240,6 +241,10 @@ class Bot extends EventEmitter {
   onSpawn () {
     this.spawned = true
     this.closed = false
+    // keep our tick counter in step with the server clock
+    if (this._startGameAt) this.tickCount += BigInt(Math.max(0, Math.round((Date.now() - this._startGameAt) / 50)))
+    // Modern BDS keeps the player FROZEN (can't move, can't be hit) until the client says the loading screen ended
+    try { this.client.queue('serverbound_loading_screen', { type: 2, loading_screen_id: undefined }) } catch (e) { log.warn('loading screen packet: ' + e.message) }
     log.info('✅ Spawned in the world!')
     clearInterval(this.tickTimer)
     clearInterval(this.statusTimer)
