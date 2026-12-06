@@ -19,15 +19,21 @@ const cfg = {
   authFolder: path.resolve(env.AUTH_FOLDER || path.join(__dirname, '..', 'auth')),
   dataFolder: path.resolve(env.DATA_FOLDER || path.join(__dirname, '..', 'data')),
   aiKey: env.AI_API_KEY || '',
-  aiBaseUrl: env.AI_BASE_URL || 'https://api.groq.com/openai/v1',
-  aiModel: env.AI_MODEL || 'openai/gpt-oss-120b',
+  aiBaseUrl: env.AI_BASE_URL || (/^(AQ\.|AIza)/.test(env.AI_API_KEY || '') ? 'https://generativelanguage.googleapis.com/v1beta/openai' : 'https://api.groq.com/openai/v1'),
+  aiModel: env.AI_MODEL || (/^(AQ\.|AIza)/.test(env.AI_API_KEY || '') ? 'gemini-2.5-flash' : 'openai/gpt-oss-120b'),
+  owners: (env.OWNERS || 'RedshotOG').toLowerCase().split(',').map(s => s.trim()).filter(Boolean),
+  protect: !/^(0|false|no)$/i.test(env.PROTECT || 'true'),
+  invisible: /^(1|true|yes)$/i.test(env.INVISIBLE || 'false'),
+  cheatTools: !/^(0|false|no)$/i.test(env.CHEAT_TOOLS || 'true'),
+  autonomy: !/^(0|false|no)$/i.test(env.AUTONOMY || 'true'),
+  autonomyMinutes: parseFloat(env.AUTONOMY_MINUTES || '4'),
   chatMode: env.CHAT_MODE || 'smart', // smart | mention | all
-  nicknames: (env.BOT_NICKNAMES || 'bot,redmin').toLowerCase().split(',').map(s => s.trim()),
+  nicknames: (env.BOT_NICKNAMES || 'redmin').toLowerCase().split(',').map(s => s.trim()),
   ignore: (env.IGNORE_PLAYERS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean),
   autoGather: !/^(0|false|no)$/i.test(env.AUTO_GATHER || 'true'),
   stockTarget: parseInt(env.STOCK_TARGET || '128'),
-  greet: env.GREET_MESSAGE ?? 'Hello sabko! Builder bot online 🔨 Kuch banwana ho to mera naam leke bolo.',
-  greetPlayers: !/^(0|false|no)$/i.test(env.GREET_PLAYERS || 'true')
+  greet: '',
+  greetPlayers: false
 }
 
 // Restore Xbox login cache from env (for hosts that wipe the disk on restart)

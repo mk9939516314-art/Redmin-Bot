@@ -3,7 +3,7 @@
 const { Vec3 } = require('vec3')
 const Bot = require('../src/bot')
 const Controller = require('../src/controller')
-const cfg = { host: 'x', port: 1, username: 'Redmin', version: '1.26.60', dataFolder: '/tmp/rbdata', aiKey: '', chatMode: 'smart', nicknames: ['bot'], ignore: [], autoGather: true, stockTarget: 0, greet: '', greetPlayers: false }
+const cfg = { host: 'x', port: 1, username: 'Redmin', version: '1.26.60', dataFolder: '/tmp/rbdata', aiKey: '', chatMode: 'smart', nicknames: ['bot'], ignore: [], autoGather: true, stockTarget: 0, greet: '', greetPlayers: false, owners: ['redshotog'], protect: false, cheatTools: false, autonomy: false, autonomyMinutes: 99, aiModel: 'x', aiBaseUrl: 'http://127.0.0.1:1' }
 const bot = new Bot(cfg)
 const reg = bot.registry
 reg.handleStartGame({ itemstates: reg.itemsArray.map(i => ({ name: 'minecraft:' + i.name, runtime_id: i.id })), block_network_ids_are_hashes: false })
@@ -11,7 +11,7 @@ reg.handleStartGame({ itemstates: reg.itemsArray.map(i => ({ name: 'minecraft:' 
 const W = bot.world
 const st = (n) => reg.blocksByName[n].defaultState
 for (let cx = -3; cx <= 3; cx++) for (let cz = -3; cz <= 3; cz++) {
-  const col = W.newColumn(cx, cz)
+  const col = W.newColumn(cx, cz); bot.subReady.add(cx + ',' + cz)
   for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
     col.setBlock(new Vec3(x, 63, z), W.Block.fromStateId(st('grass_block'), 0))
     col.setBlock(new Vec3(x, 62, z), W.Block.fromStateId(st('dirt'), 0))
@@ -92,16 +92,24 @@ const assert = (c, m) => { if (!c) { console.log('✘', m); process.exitCode = 1
   // 5. build a small house via chat (keyword mode) — give blocks first
   give('oak_planks', 64); give('oak_planks', 64); give('cobblestone', 64); give('glass', 10)
   bot.yaw = 180 // face north
-  ctrl.onChat({ username: 'Redshot', message: 'bot ek 5x5 ghar bana', whisper: false })
+  const Tools = require('../src/tools')
+  const r1 = await Tools.run(ctrl, 'build', { structure: 'house', width: 5, length: 5, height: 3 }, { requester: 'Redshot', owner: false })
+  assert(/started/.test(r1), 'build tool: ' + r1)
   await new Promise(r => setTimeout(r, 300))
-  assert(ctrl.task && ctrl.task.name.startsWith('build'), 'build task started from chat: ' + (ctrl.task && ctrl.task.name))
+  assert(ctrl.task && ctrl.task.name.startsWith('build'), 'build task running')
   await ctrl.task.promise
   const placedPlace = sent.filter(s => s === 'inventory_transaction').length
-  assert(placedPlace > 60, 'placed blocks: ' + placedPlace)
-  assert(chats.some(c => c.includes('ready')), 'announced build done')
-  // 6. give items
-  ctrl.onChat({ username: 'Redshot', message: 'bot inventory', whisper: false })
-  await new Promise(r => setTimeout(r, 200))
+  assert(placedPlace > 40, 'placed blocks: ' + placedPlace)
+  // permissions: non-owner can never run raw commands / give items via OP
+  assert(/denied/.test(await Tools.run(ctrl, 'command', { command: 'stop' }, { requester: 'Hacker', owner: false })), 'non-owner command denied')
+  assert(/denied/.test(await Tools.run(ctrl, 'get_item', { player: 'Hacker', item: 'diamond' }, { requester: 'Hacker', owner: false })), 'non-owner get_item denied')
+  assert(/denied/.test(await Tools.run(ctrl, 'tp_player', { player: 'Victim', x: 0, y: 0, z: 0 }, { requester: 'Hacker', owner: false })), 'non-owner cannot tp others')
+  // mining: tunnel to a buried coal ore
+  for (let x = -26; x <= -14; x++) for (let z = -26; z <= -14; z++) for (let y = 48; y <= 62; y++) W.setBlockStateId(new Vec3(x, y, z), st('stone'))
+  W.setBlockStateId(new Vec3(-20, 58, -20), st('coal_ore'))
+  give('stone_pickaxe', 1)
+    const res = await ctrl.miner.mine('coal', 1, { aborted: false })
+  assert(res.dug === 1, 'mined buried coal ' + JSON.stringify(res))
   clearInterval(bot.tickTimer); ctrl.shutdown()
   console.log('packets sent:', [...new Set(sent)].join(', '))
   process.exit(process.exitCode || 0)

@@ -5,7 +5,8 @@ const path = require('path')
 const { Vec3 } = require('vec3')
 const Builder = require('./builder')
 const Gatherer = require('./gatherer')
-const Brain = require('./brain')
+const Miner = require('./miner')
+const Agent = require('./agent')
 const log = require('./log')
 
 class Controller {
@@ -14,18 +15,23 @@ class Controller {
     this.cfg = cfg
     this.builder = new Builder(bot)
     this.gatherer = new Gatherer(bot)
-    this.brain = new Brain(cfg)
+    this.miner = new Miner(bot)
+    this.agent = new Agent(this, cfg)
+    this.lastRequester = ''
+    this.opOk = null
     this.task = null // { name, signal, promise }
     this.lastSeen = new Map()
     this.statePath = path.join(cfg.dataFolder, 'state.json')
     this.saved = this.load()
     this.cooldown = new Map()
+    this.talking = new Map()
+    this.lastChatAt = 0
     this.thinking = Promise.resolve()
 
     bot.on('chat', (c) => this.onChat(c))
     bot.on('spawn', () => this.onSpawn())
-    bot.on('death', () => { this.stopTask(); })
-    bot.on('respawn', () => setTimeout(() => this.bot.chat('Mar gaya yaar 😵 wapas aa gaya.'), 1500))
+    bot.on('death', () => { this.stopTask(); this.report('you died and respawned') })
+    bot.on('respawn', () => setTimeout(() => this.protect(), 2500))
   }
 
   load () {
@@ -40,14 +46,17 @@ class Controller {
     clearInterval(this.idleTimer)
     this.idleTimer = setInterval(() => this.idleTick().catch(e => log.debug('idle', e.message)), 1000)
     if (process.env.TEST_SCRIPT && !this._scripted) { this._scripted = true; try { const l = JSON.parse(process.env.TEST_SCRIPT); setTimeout(() => this.runScript(l).catch(e => log.error('script', e.stack)), 8000) } catch (e) { log.error('bad TEST_SCRIPT') } }
-    if (this.cfg.greet) setTimeout(() => this.bot.chat(this.cfg.greet), 4000)
+    setTimeout(() => this.protect(), 4000)
+    if (!this.survTimer) this.survTimer = setInterval(() => this.survivalTick().catch(e => log.debug('surv', e.message)), 700)
+    clearInterval(this.idleAgentTimer)
+    if (this.cfg.autonomy) this.idleAgentTimer = setInterval(() => { if (!this.task && Date.now() - this.lastChatAt > 120000) this.agent.idle('Nobody asked for anything. If you feel like it, do something useful or fun like a normal player (mine, collect wood, explore nearby, check on players); otherwise do nothing.') }, this.cfg.autonomyMinutes * 60000)
   }
 
   // run a list of actions one after another (used by live tests: TEST_SCRIPT env)
   async runScript (list) {
     for (const a of list) {
       log.info('[script]', JSON.stringify(a))
-      await this.execute(a, 'script')
+      if (a.tool) { const out = await require('./tools').run(this, a.tool, a.args || {}, { requester: 'RedshotOG', owner: true }); log.info('[script] →', String(out).slice(0, 300)) } else await this.execute(a, 'script')
       await new Promise(r => setTimeout(r, 300))
       while (this.task) await new Promise(r => setTimeout(r, 500))
     }
@@ -66,6 +75,9 @@ class Controller {
       currentTask: this.task ? this.task.name : 'idle',
       nearbyPlayers: [...b.players.values()].filter(p => p.pos.distanceTo(b.pos) < 40).map(p => `${p.username} (${Math.round(p.pos.distanceTo(b.pos))}m)`),
       online: b.onlinePlayers(),
+      hunger: b.foods,
+      opPowers: this.opOk,
+      nearbyHostileMobs: b.hostileMobs(16).slice(0, 5).map(m => `${m.type} (${Math.round(m.pos.distanceTo(b.pos))}m)`),
       home: this.saved.home || null
     }
   }
@@ -77,26 +89,33 @@ class Controller {
     if (m.includes(name) || m.includes('@' + name)) return true
     for (const n of this.cfg.nicknames) if (n && m.includes(n)) return true
     if (this.cfg.chatMode === 'all') return true
-    // talking to us if we're the only other person around
+    // conversation window: we spoke to this person recently
+    if (Date.now() - (this.talking.get(username) || 0) < 60000) return true
+    // alone with one person
     if (this.bot.onlinePlayers().length <= 1 && this.cfg.chatMode !== 'mention') return true
     return false
   }
 
   onChat ({ username, message, whisper }) {
     log.info(`<${username}> ${message}`)
+    this.lastChatAt = Date.now()
     if (this.cfg.ignore.includes(username.toLowerCase())) return
-    if (!this.shouldRespond(username, message, whisper)) return
+    if (!this.shouldRespond(username, message, whisper)) { this.agent.overhear(username, message); return }
     const last = this.cooldown.get(username) || 0
-    if (Date.now() - last < 1500) return
+    if (Date.now() - last < 800) return
     this.cooldown.set(username, Date.now())
-    // process sequentially so replies stay in order
-    this.thinking = this.thinking.then(async () => {
-      const decision = await this.brain.think(username, message, this.state())
-      log.info('🧠', JSON.stringify(decision))
-      if (decision.say) this.bot.chat(decision.say)
-      await this.execute(decision.action, username)
-    }).catch(e => log.error('think/execute', e.stack))
+    this.talking.set(username, Date.now())
+    this.lastRequester = username
+    this.agent.chat(username, message, whisper)
   }
+
+  // feedback from tasks → the AI decides if/what to say
+  report (msg) {
+    log.info('[report]', msg)
+    this.agent.notify(msg, this.lastRequester)
+  }
+
+  isOwner (n) { return this.agent.isOwner(n) }
 
   stopTask () {
     if (this.task) { this.task.signal.aborted = true; this.task = null }
@@ -134,10 +153,10 @@ class Controller {
       }
       case 'come': {
         const p = b.findPlayer(playerName)
-        if (!p) { b.chat(`${playerName} tu dikh nahi raha, coords bata.`); break }
+        if (!p) { this.report(`${playerName} tu dikh nahi raha, coords bata.`); break }
         this.startTask('come ' + playerName, async (signal) => {
           const ok = await b.goto(p.pos, 2, { signal })
-          if (!ok) b.chat('Raasta nahi mil raha yaar, thoda paas aa.')
+          if (!ok) this.report('Raasta nahi mil raha yaar, thoda paas aa.')
         })
         break
       }
@@ -146,7 +165,7 @@ class Controller {
         if ([t.x, t.y, t.z].some(Number.isNaN)) break
         this.startTask('goto ' + t, async (signal) => {
           const ok = await b.goto(t, 1.5, { signal, timeoutMs: 180000 })
-          b.chat(ok ? 'Pahunch gaya!' : 'Wahan tak nahi pahunch paya.')
+          this.report(ok ? 'Pahunch gaya!' : 'Wahan tak nahi pahunch paya.')
         })
         break
       }
@@ -166,12 +185,11 @@ class Controller {
           await this.ensureMaterials(structure, params, signal)
           if (signal.aborted) return
           const res = await this.builder.build(structure, params, signal, (ev) => {
-            if (ev.stage === 'progress' && ev.placed % 40 === 0) b.chat(`Bana raha hu... ${ev.placed}/${ev.total}`)
-            if (ev.stage === 'out_of_blocks') b.chat(`Blocks khatam! ${ev.placed}/${ev.total} lag gaye. Mujhe blocks drop karo ya bolo "lakdi la".`)
+            if (ev.stage === 'out_of_blocks') this.report(`Blocks khatam! ${ev.placed}/${ev.total} lag gaye. Mujhe blocks drop karo ya bolo "lakdi la".`)
           })
-          if (res.reason === 'no_blocks') b.chat('Mere paas ek bhi block nahi hai 😅 kuch blocks drop karo ya bolo "lakdi la".')
-          else if (res.ok) b.chat(`Ho gaya! ${structure === 'custom' ? (action.name || 'build') : structure} ready ✅ (${res.placed} blocks)`)
-          else if (res.reason !== 'out_of_blocks') b.chat(`Build ${res.placed}/${res.total} pe ruka — kuch jagah block nahi lag paya.`)
+          if (res.reason === 'no_blocks') this.report('Mere paas ek bhi block nahi hai 😅 kuch blocks drop karo ya bolo "lakdi la".')
+          else if (res.ok) this.report(`Ho gaya! ${structure === 'custom' ? (action.name || 'build') : structure} ready ✅ (${res.placed} blocks)`)
+          else if (res.reason !== 'out_of_blocks') this.report(`Build ${res.placed}/${res.total} pe ruka — kuch jagah block nahi lag paya.`)
         })
         break
       }
@@ -180,9 +198,9 @@ class Controller {
         const count = Math.min(+action.count || 32, 256)
         this.startTask(`gather ${r}`, async (signal) => {
           const res = await this.gatherer.gather(r, count, signal)
-          if (res.reason === 'need_tool') b.chat(`${r} ke liye pickaxe chahiye bhai. Ek pickaxe drop kar de.`)
-          else if (res.reason === 'unknown_resource') b.chat(`${r} kaise laau samajh nahi aaya.`)
-          else b.chat(res.ok ? `${res.got} ${r} le aaya ✅` : `Sirf ${res.got} ${r} mila, aas paas aur nahi hai.`)
+          if (res.reason === 'need_tool') this.report(`${r} ke liye pickaxe chahiye bhai. Ek pickaxe drop kar de.`)
+          else if (res.reason === 'unknown_resource') this.report(`${r} kaise laau samajh nahi aaya.`)
+          else this.report(res.ok ? `${res.got} ${r} le aaya ✅` : `Sirf ${res.got} ${r} mila, aas paas aur nahi hai.`)
         })
         break
       }
@@ -195,7 +213,7 @@ class Controller {
             for (let i = 0; i < 36; i++) if (b.inventory[i]) { await b.dropItem(b.itemName(b.inventory[i]), 64); await b.waitTicks(3) }
           } else {
             const ok = await b.dropItem(n => n === item || n.includes(item), +action.count || 64)
-            if (!ok) b.chat(`Mere paas ${item} nahi hai.`)
+            if (!ok) this.report(`Mere paas ${item} nahi hai.`)
           }
         })
         break
@@ -205,12 +223,12 @@ class Controller {
         this.save()
         break
       case 'home':
-        if (!this.saved.home) { b.chat('Home set nahi hai. Bolo "sethome".'); break }
+        if (!this.saved.home) { this.report('Home set nahi hai. Bolo "sethome".'); break }
         this.startTask('home', async (signal) => { await b.goto(new Vec3(this.saved.home.x, this.saved.home.y, this.saved.home.z), 1.5, { signal, timeoutMs: 180000 }) })
         break
       case 'inventory': {
         const inv = Object.entries(b.inventorySummary()).map(([k, v]) => `${k} x${v}`).join(', ')
-        b.chat(inv ? 'Mere paas: ' + inv.slice(0, 220) : 'Inventory khaali hai.')
+        this.report(inv ? 'Mere paas: ' + inv.slice(0, 220) : 'Inventory khaali hai.')
         break
       }
       default: log.debug('unknown action', action)
@@ -223,13 +241,53 @@ class Controller {
     const need = plan.length
     if (have >= need || !this.cfg.autoGather) return
     const missing = need - have
-    this.bot.chat(`${need} blocks chahiye, mere paas ${have} hai. Pehle ${missing} lakdi/blocks collect karta hu ⛏️`)
+    this.report(`${need} blocks chahiye, mere paas ${have} hai. Pehle ${missing} lakdi/blocks collect karta hu ⛏️`)
     let res = await this.gatherer.gather('wood', missing, signal)
     if (!res.ok && !signal.aborted) {
       const left = missing - (res.got || 0)
       const stone = await this.gatherer.gather('stone', left, signal)
       if (!stone.ok && !signal.aborted) await this.gatherer.gather('dirt', left - (stone.got || 0), signal)
     }
+  }
+
+  // ───────────── survival: protection, food, fighting ─────────────
+  // With OP the bot gives itself near-immortality (resistance/regeneration/saturation) so it can't die.
+  async protect () {
+    const b = this.bot
+    if (!b.spawned || b.dead || !this.cfg.protect) return
+    const me = '"' + this.cfg.username + '"'
+    const r = await b.command(`effect ${me} resistance 1000000 4 true`)
+    this.opOk = r.success || /effect|resistance|added|given/i.test(r.text)
+    if (!this.opOk) { if (!this._opWarned) { this._opWarned = true; log.warn(`OP nahi mila (${r.text}). Server console me chalao: op ${this.cfg.username}`) } return }
+    for (const e of ['regeneration 1000000 2', 'saturation 1000000 2', 'fire_resistance 1000000 0', 'water_breathing 1000000 0']) await b.command(`effect ${me} ${e} true`)
+    if (this.cfg.invisible) await b.command(`effect ${me} invisibility 1000000 0 true`)
+    log.info('🛡️ Protection effects applied (no death)')
+    this._protectAt = Date.now()
+  }
+
+  async survivalTick () {
+    const b = this.bot
+    if (!b.spawned || b.dead || !b.pos) return
+    // refresh effects regularly (they last long, but respawns/milk clear them)
+    if (this.cfg.protect && Date.now() - (this._protectAt || 0) > 10 * 60 * 1000 && !this._protecting) { this._protecting = true; this.protect().finally(() => { this._protecting = false; this._protectAt = Date.now() }) }
+    // hunger: eat real food when low
+    if (b.foods <= 12 && Date.now() - (this._ateAt || 0) > 20000) { this._ateAt = Date.now(); await b.eat() }
+    // fight hostiles that come close (always) or when asked
+    const mobs = b.hostileMobs(this.fightNow > Date.now() ? 12 : 5)
+    if (mobs.length) {
+      const m = mobs[0]
+      const d = m.pos.distanceTo(b.pos)
+      if (d <= 3.4) { if (Date.now() - (this._hitAt || 0) > 550) { this._hitAt = Date.now(); await b.attack(m) } } else if (!this.task && this.fightNow > Date.now()) { b.goto(m.pos, 2.5, { timeoutMs: 4000 }).catch(() => {}) }
+    }
+  }
+
+  // Need a tool for a block: craft is not implemented → with OP give a basic one (documented).
+  async ensureTool (blockName, signal) {
+    if (!this.cfg.cheatTools || this.opOk === false) return false
+    const tier = /(diamond|emerald|gold|redstone)_ore/.test(blockName) ? 'iron_pickaxe' : /(iron|copper|lapis)_ore/.test(blockName) ? 'stone_pickaxe' : 'wooden_pickaxe'
+    const r = await this.bot.command(`give "${this.cfg.username}" ${tier} 1`)
+    await this.bot.waitTicks(20)
+    return r.success
   }
 
   // ───────────── idle life: behave like an online member ─────────────
@@ -242,7 +300,6 @@ class Controller {
       b.lookAt(near.pos.offset(0, 1.6, 0))
       // greet players that just came close
       const last = this.lastSeen.get(near.username) || 0
-      if (Date.now() - last > 20 * 60 * 1000 && this.cfg.greetPlayers) b.chat(`Hey ${near.username} 👋`)
       this.lastSeen.set(near.username, Date.now())
     } else if (this._idle % 25 === 0) {
       // look around randomly

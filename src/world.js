@@ -142,7 +142,7 @@ class World {
       for (let dx = -r; dx <= r; dx++) {
         for (let dz = -r; dz <= r; dz++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
-          for (let dy = -Math.min(r, 16); dy <= Math.min(r, 16); dy++) {
+          for (let dy = -Math.min(r, 30); dy <= Math.min(r, 30); dy++) {
             const p = new Vec3(cx + dx, cy + dy, cz + dz)
             const b = this.getBlock(p)
             if (b && test(b.name)) found.push(p)

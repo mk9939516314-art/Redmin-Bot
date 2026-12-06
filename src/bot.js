@@ -100,16 +100,42 @@ class Bot extends EventEmitter {
       this.lastCorrection = Date.now()
     })
     cl.on('add_player', p => {
-      this.players.set(String(p.runtime_id), { username: p.username, pos: new Vec3(p.position.x, p.position.y - EYE, p.position.z), runtimeId: p.runtime_id })
+      this.players.set(String(p.runtime_id), { username: String(p.username).replace(/§./g, ''), pos: new Vec3(p.position.x, p.position.y - EYE, p.position.z), runtimeId: p.runtime_id, uniqueId: String(p.unique_id) })
+    })
+    cl.on('add_entity', p => {
+      this.mobs.set(String(p.runtime_id), { type: String(p.entity_type).replace('minecraft:', ''), pos: new Vec3(p.position.x, p.position.y, p.position.z), runtimeId: p.runtime_id, uniqueId: String(p.unique_id) })
+    })
+    cl.on('move_entity', p => {
+      const e = this.mobs.get(String(p.runtime_entity_id)) || this.players.get(String(p.runtime_entity_id))
+      if (e) e.pos = new Vec3(p.position.x, p.position.y - (e.username ? EYE : 0), p.position.z)
+    })
+    cl.on('set_health', p => { this.health = p.health })
+    cl.on('update_attributes', p => {
+      if (BigInt(p.runtime_entity_id) !== BigInt(this.runtimeId)) return
+      for (const a of p.attributes || []) {
+        if (a.name === 'minecraft:health') this.health = a.current
+        else if (a.name === 'minecraft:player.hunger') this.foods = a.current
+      }
+    })
+    cl.on('command_output', p => {
+      const lines = (p.output || []).map(o => (o.message_id || '') + ' ' + (o.parameters || []).join(' ')).join(' | ')
+      const w = this.cmdWaiters.shift()
+      if (w) w({ success: (p.success_count || 0) > 0, text: lines })
     })
     cl.on('move_entity_delta', p => {
       const pl = this.players.get(String(p.runtime_entity_id))
-      if (!pl) return
-      if (p.x !== undefined) pl.pos.x = p.x
-      if (p.y !== undefined) pl.pos.y = p.y - EYE
-      if (p.z !== undefined) pl.pos.z = p.z
+      const mob = pl ? null : this.mobs.get(String(p.runtime_entity_id))
+      if (!pl && !mob) return
+      const t = pl || mob
+      if (p.x !== undefined) t.pos.x = p.x
+      if (p.y !== undefined) t.pos.y = p.y - (pl ? EYE : 0)
+      if (p.z !== undefined) t.pos.z = p.z
     })
-    cl.on('remove_entity', p => { this.players.delete(String(p.entity_id_self)); this.items.delete(String(p.entity_id_self)) })
+    cl.on('remove_entity', p => {
+      const uid = String(p.entity_id_self)
+      for (const m of [this.players, this.mobs]) for (const [k, v] of m) if (v.uniqueId === uid) m.delete(k)
+      this.items.delete(uid)
+    })
     cl.on('add_item_entity', p => {
       const id = String(p.runtime_entity_id)
       const it = this.registry.items[p.item.network_id]
@@ -726,6 +752,75 @@ class Bot extends EventEmitter {
     })
     it.count -= n
     if (it.count <= 0) this.inventory[slot] = null
+    return true
+  }
+
+  // ───────────────────────── commands / combat / food ─────────────────────────
+  // Run a slash command as this player (needs OP). Resolves { success, text }.
+  command (cmd, timeoutMs = 5000) {
+    return new Promise(resolve => {
+      const w = (r) => { clearTimeout(t); resolve(r) }
+      const t = setTimeout(() => { const i = this.cmdWaiters.indexOf(w); if (i >= 0) this.cmdWaiters.splice(i, 1); resolve({ success: false, text: 'no response (maybe not OP)' }) }, timeoutMs)
+      this.cmdWaiters.push(w)
+      const id = require('crypto').randomUUID()
+      this.client.queue('command_request', { command: cmd.startsWith('/') ? cmd : '/' + cmd, origin: { type: 'player', uuid: id, request_id: id, player_entity_id: 0n }, internal: false, version: 'latest' })
+    })
+  }
+
+  hostileMobs (maxDist = 8) {
+    const HOSTILE = /^(zombie|zombie_villager|husk|drowned|skeleton|stray|bogged|creeper|spider|cave_spider|witch|pillager|vindicator|evoker|ravager|phantom|slime|magma_cube|silverfish|blaze|ghast|hoglin|zoglin|piglin_brute|wither_skeleton|warden|breeze|vex|guardian|elder_guardian|endermite|shulker)$/
+    return [...this.mobs.values()].filter(m => HOSTILE.test(m.type) && m.pos.distanceTo(this.pos) <= maxDist).sort((a, b) => a.pos.distanceTo(this.pos) - b.pos.distanceTo(this.pos))
+  }
+
+  // Hit an entity (mob or player object with runtimeId/pos)
+  async attack (ent) {
+    const target = ent.pos.offset(0, ent.username ? 1.0 : 0.8, 0)
+    this.lookAt(target)
+    const weapon = ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'golden_sword', 'wooden_sword', 'netherite_axe', 'diamond_axe', 'iron_axe', 'stone_axe'].find(n => this.findSlot(n) >= 0)
+    if (weapon) await this.equip(weapon)
+    const slot = this.selectedSlot
+    this.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: this.runtimeId, data: 0, has_swing_source: false, hand: 'main_hand' })
+    this.client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        transaction_type: 'item_use_on_entity',
+        actions: [],
+        transaction_data: {
+          entity_runtime_id: ent.runtimeId,
+          action_type: 'attack',
+          hotbar_slot: slot,
+          hand: 'main_hand',
+          held_item: this.toItemV4(this.inventory[slot]),
+          player_pos: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z },
+          click_pos: { x: 0, y: 0, z: 0 }
+        }
+      }
+    })
+  }
+
+  // Eat the best food item we carry (hold right-click for ~1.7s). Returns true if something was eaten.
+  async eat () {
+    const FOOD = ['golden_apple', 'cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'cooked_salmon', 'cooked_cod', 'bread', 'baked_potato', 'apple', 'carrot', 'melon_slice', 'sweet_berries', 'cookie', 'beef', 'porkchop', 'mutton', 'chicken', 'potato', 'beetroot']
+    const name = FOOD.find(n => this.findSlot(n) >= 0)
+    if (!name) return false
+    const slot = await this.equip(name)
+    if (slot < 0) return false
+    const before = this.countItem(name)
+    for (let i = 0; i < 6 && this.countItem(name) >= before; i++) {
+      this.client.queue('inventory_transaction', {
+        transaction: {
+          legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [],
+          transaction_data: {
+            action_type: 'click_air', trigger_type: 'player_input', block_position: { x: 0, y: 0, z: 0 }, face: 255,
+            hotbar_slot: slot, hand: 'main_hand', held_item: this.toItemV4(this.inventory[slot]),
+            player_pos: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z }, click_pos: { x: 0, y: 0, z: 0 },
+            block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off'
+          }
+        }
+      })
+      await this.waitTicks(10)
+    }
+    await this.waitTicks(20)
     return true
   }
 }
