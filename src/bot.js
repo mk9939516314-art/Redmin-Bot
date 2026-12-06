@@ -253,8 +253,9 @@ class Bot extends EventEmitter {
 
   onText (p) {
     if (p.type === 'chat' || p.type === 'whisper') {
-      if (!p.source_name || p.source_name === this.cfg.username) return
-      this.emit('chat', { username: p.source_name, message: p.message, whisper: p.type === 'whisper' })
+      const name = String(p.source_name || '').replace(/§./g, '').trim()
+      if (!name || name.toLowerCase() === String(this.cfg.username).toLowerCase()) return
+      this.emit('chat', { username: name, message: String(p.message || '').replace(/§./g, ''), whisper: p.type === 'whisper' })
     } else if (p.type === 'translation' && /death|chat.type/.test(p.message || '')) {
       this.emit('system', { message: p.message, params: p.parameters })
     }
