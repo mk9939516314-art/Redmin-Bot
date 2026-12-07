@@ -73,7 +73,9 @@ func handle(conn *minecraft.Conn, listener *minecraft.Listener, remote string) {
 	sum := md5.Sum([]byte("redmin-identity:" + strings.ToLower(id.DisplayName)))
 	h := hex.EncodeToString(sum[:])
 	stable := h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
-	if id.Identity == "" {
+	// "Redmin" keeps whatever identity it always had (so its saved data stays); any other name
+	// (test bots etc.) gets its own identity derived from the name so they never collide.
+	if id.Identity == "" || !strings.EqualFold(id.DisplayName, "Redmin") {
 		id.Identity = stable
 	}
 	cd.SelfSignedID = stable
