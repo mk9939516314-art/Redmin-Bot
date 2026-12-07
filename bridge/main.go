@@ -78,7 +78,6 @@ func handle(conn *minecraft.Conn, listener *minecraft.Listener, remote string) {
 	}
 	cd.SelfSignedID = stable
 	cd.ClientRandomID = int64(sum[0])<<56 | int64(sum[1])<<48 | int64(sum[2])<<40 | int64(sum[3])<<32 | int64(sum[4])<<24 | int64(sum[5])<<16 | int64(sum[6])<<8 | int64(sum[7])
-	cd.DeviceID = stable
 	log.Printf("[bridge] identity uuid=%s xuid=%q", id.Identity, id.XUID)
 	serverConn, err := minecraft.Dialer{
 		ClientData:   cd,
