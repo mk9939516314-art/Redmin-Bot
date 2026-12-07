@@ -97,8 +97,10 @@ async function pillar (b, item) {
   b.controls.jump = true
   for (let i = 0; i < 14 && b.pos.y < cell.y + 1.05; i++) await b.waitTicks(1)
   b.controls.jump = false
+  const peak = b.pos.y
   const r = await b.placeBlock(cell, item)
-  await b.waitTicks(6)
+  await b.waitTicks(8)
+  console.log(`[pillar] cell=${cell} peakY=${peak.toFixed(2)} place=${r} nowY=${b.pos.y.toFixed(2)} blk=${(b.world.getBlock(cell) || {}).name}`)
   return r
 }
 
@@ -111,6 +113,7 @@ async function fill (b, args, signal) {
   if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) > 600) return { placed: 0, error: 'region too big (max 600)' }
   let placed = 0; let noItem = false
   // standing inside the region (e.g. in the hole we just dug)? refill upwards from the inside
+  let fails = 0
   for (let guard = 0; guard < 40 && !signal.aborted; guard++) {
     const f = b.pos.floored()
     const inside = f.x >= lo[0] && f.x <= hi[0] && f.z >= lo[2] && f.z <= hi[2] && f.y <= hi[1]
@@ -118,7 +121,7 @@ async function fill (b, args, signal) {
     const r = await pillar(b, item)
     if (r === 'no_item') return { placed, error: `out of ${item}` }
     if (r === 'ok') placed++
-    else break
+    else if (++fails > 3) break
   }
   for (let pass = 0; pass < 4 && !signal.aborted && !noItem; pass++) {
     let missing = 0
