@@ -2,6 +2,7 @@
 // the OWNER (RedshotOG) may do anything, everyone else only gets helpful, harmless things.
 const { Vec3 } = require('vec3')
 const Miner = require('./miner')
+const Skills = require('./skills')
 
 let _bot = null
 const clean = (s) => String(s || '').replace(/[^\w .-]/g, '').trim().slice(0, 32)
@@ -16,6 +17,10 @@ const DEFS = [
   ['stop', 'Stop whatever you are doing now.', {}, []],
   ['goto', 'Walk to coordinates.', { x: 'number', y: 'number', z: 'number' }, ['x', 'y', 'z']],
   ['mine', 'Mine/collect blocks like a real player (tunnels through stone to reach ores). block can be: coal, iron, gold, diamond, copper, redstone, lapis, emerald, wood/log, stone, dirt, sand, gravel or any exact block name like oak_log, deepslate. count = how many blocks to break.', { block: 'string', count: 'number' }, ['block']],
+  ['look', 'LOOK AROUND like a real player: returns which way you face, the blocks in front of you (feet/head level, 1-4 blocks), below/above/left/right/behind, counts of nearby blocks, chests/beds/tables nearby. Call this BEFORE acting on "the block in front", "below me", "this tree" etc.', {}, []],
+  ['mine_at', 'Break exact blocks. Either give x,y,z for one block, or direction (front|back|left|right|up|down) + count to dig a line, e.g. "mine 3 blocks down" = direction down, count 3; "break the sugarcane in front" = direction front, count 1. Also works for plants (sugarcane is reeds).', { x: 'number', y: 'number', z: 'number', direction: 'string', count: 'number' }, []],
+  ['place_at', 'Place one block (item from inventory) at x,y,z, or in a direction relative to you (front|back|left|right|up|down).', { item: 'string', x: 'number', y: 'number', z: 'number', direction: 'string' }, ['item']],
+  ['fill', 'Fill a box region with a block from inventory, e.g. refill a hole with dirt. Coordinates of two opposite corners (use look/status to get positions). Only replaces air/water/grass.', { item: 'string', x1: 'number', y1: 'number', z1: 'number', x2: 'number', y2: 'number', z2: 'number' }, ['item', 'x1', 'y1', 'z1', 'x2', 'y2', 'z2']],
   ['find_block', 'Search loaded world around you for a block type and report nearest coordinates (no moving).', { block: 'string' }, ['block']],
   ['collect_drops', 'Pick up dropped items lying around.', {}, []],
   ['give_item', 'Walk to a player and drop items from your inventory for them. item can be "all".', { player: 'string', item: 'string', count: 'number' }, ['player', 'item']],
@@ -100,6 +105,29 @@ async function run (c, name, args, ctx) {
         c.report(`mining ${block} finished: broke ${res.dug}/${count}. ${left} inventory: ${JSON.stringify(b.inventorySummary())}`)
       })
       return `started mining ${block} x${count}`
+    }
+    case 'look': return Skills.look(b)
+    case 'mine_at': {
+      c.startTask('mine_at', async (signal) => {
+        const r = await Skills.mineAt(b, args, signal)
+        await c.miner.pickup(signal, 6)
+        c.report(`mine_at finished: broke ${JSON.stringify(r.dug)} result=${r.last}. inventory: ${JSON.stringify(b.inventorySummary())}`)
+      })
+      return 'started breaking blocks'
+    }
+    case 'place_at': {
+      c.startTask('place_at', async (signal) => {
+        const r = await Skills.placeAt(b, args, signal)
+        c.report(`place_at ${args.item} result=${r}`)
+      })
+      return 'started placing'
+    }
+    case 'fill': {
+      c.startTask('fill', async (signal) => {
+        const r = await Skills.fill(b, args, signal)
+        c.report(`fill finished: placed ${r.placed} ${args.item}${r.error ? ' (' + r.error + ')' : ''}`)
+      })
+      return 'started filling'
     }
     case 'find_block': {
       const re = Miner.matcher(args.block)

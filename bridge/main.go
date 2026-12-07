@@ -6,6 +6,8 @@ package main
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"log"
@@ -65,8 +67,21 @@ func handle(conn *minecraft.Conn, listener *minecraft.Listener, remote string) {
 	log.Printf("[bridge] bot connected as %q, dialing server...", id.DisplayName)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
+	// Keep the same player identity on every login so the server restores the
+	// saved inventory/position instead of creating a brand new player.
+	cd := conn.ClientData()
+	sum := md5.Sum([]byte("redmin-identity:" + strings.ToLower(id.DisplayName)))
+	h := hex.EncodeToString(sum[:])
+	stable := h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+	if id.Identity == "" {
+		id.Identity = stable
+	}
+	cd.SelfSignedID = stable
+	cd.ClientRandomID = int64(sum[0])<<56 | int64(sum[1])<<48 | int64(sum[2])<<40 | int64(sum[3])<<32 | int64(sum[4])<<24 | int64(sum[5])<<16 | int64(sum[6])<<8 | int64(sum[7])
+	cd.DeviceID = stable
+	log.Printf("[bridge] identity uuid=%s xuid=%q", id.Identity, id.XUID)
 	serverConn, err := minecraft.Dialer{
-		ClientData:   conn.ClientData(),
+		ClientData:   cd,
 		IdentityData: id,
 	}.DialContext(ctx, "nethernet", remote)
 	if err != nil {

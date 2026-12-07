@@ -7,8 +7,10 @@ const ALIAS = {
   coal: /^(deepslate_)?coal_ore$/, iron: /^(deepslate_)?iron_ore$/, gold: /^(deepslate_)?gold_ore$/, diamond: /^(deepslate_)?diamond_ore$/,
   emerald: /^(deepslate_)?emerald_ore$/, redstone: /^(deepslate_)?redstone_ore$/, lapis: /^(deepslate_)?lapis_ore$/, copper: /^(deepslate_)?copper_ore$/,
   wood: /_log$/, log: /_log$/, lakdi: /_log$/, tree: /_log$/, stone: /^(stone|cobblestone|deepslate|andesite|diorite|granite)$/, cobblestone: /^(stone|cobblestone)$/, patthar: /^(stone|cobblestone)$/,
-  dirt: /^(dirt|grass_block)$/, mitti: /^(dirt|grass_block)$/, sand: /^sand$/, gravel: /^gravel$/, ore: /_ore$/
+  sugarcane: /^reeds$/, sugar_cane: /^reeds$/, cane: /^reeds$/, dirt: /^(dirt|grass_block)$/, mitti: /^(dirt|grass_block)$/, sand: /^sand$/, gravel: /^gravel$/, ore: /_ore$/
 }
+
+const NATURAL = /^(stone|cobblestone|deepslate|dirt|grass_block|podzol|mycelium|coarse_dirt|rooted_dirt|sand|sandstone|red_sand|gravel|clay|andesite|diorite|granite|tuff|calcite|dripstone_block|netherrack|basalt|blackstone|snow|ice|packed_ice|.*_ore|.*_log|.*_leaves|moss_block|mud|terracotta|.*_terracotta|dead_bush|bush)$/
 
 function matcher (name) {
   const n = String(name || '').toLowerCase().replace(/^minecraft:/, '').trim().replace(/\s+/g, '_')
@@ -123,6 +125,8 @@ class Miner {
         if (b.liquid || this.dangerous(c)) { log.debug('tunnel: liquid ahead, abort'); return false }
         if (b.replaceable) continue
         if (b.name === 'bedrock') return false
+        // never dig through player-built things (houses, doors, glass, planks...)
+        if (!NATURAL.test(b.name)) { log.info('tunnel: refusing to dig non-natural block ' + b.name); return false }
         if (!this.hasTool(b.name) && toolNeeded(b.name)) return false
         const r = await bot.digBlock(c)
         if (r !== 'ok') { log.debug('tunnel dig failed', b.name, r); return false }

@@ -95,7 +95,9 @@ class Controller {
     for (const n of this.cfg.nicknames) if (n && m.includes(n)) return true
     if (this.cfg.chatMode === 'all') return true
     // conversation window: we spoke to this person recently
-    if (Date.now() - (this.talking.get(username) || 0) < 60000) return true
+    const win = this.isOwner(username) ? 240000 : 90000
+    if (Date.now() - (this.talking.get(username) || 0) < win) return true
+    if (/\bre+d?m(i|e)?n+\b|\bredmi\b|\brdmin\b/.test(m)) return true
     // alone with one person
     if (this.bot.onlinePlayers().length <= 1 && this.cfg.chatMode !== 'mention') return true
     return false
@@ -107,7 +109,7 @@ class Controller {
     if (this.cfg.ignore.includes(username.toLowerCase())) return
     if (!this.shouldRespond(username, message, whisper)) { this.agent.overhear(username, message); return }
     const last = this.cooldown.get(username) || 0
-    if (Date.now() - last < 800) return
+    if (Date.now() - last < 150) return
     this.cooldown.set(username, Date.now())
     this.talking.set(username, Date.now())
     this.lastRequester = username
