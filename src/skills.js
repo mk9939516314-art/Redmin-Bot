@@ -111,9 +111,9 @@ async function fill (b, args, signal) {
   if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) > 600) return { placed: 0, error: 'region too big (max 600)' }
   let placed = 0; let noItem = false
   // standing inside the region (e.g. in the hole we just dug)? refill upwards from the inside
-  for (let guard = 0; guard < 12 && !signal.aborted; guard++) {
+  for (let guard = 0; guard < 40 && !signal.aborted; guard++) {
     const f = b.pos.floored()
-    const inside = f.x >= lo[0] && f.x <= hi[0] && f.z >= lo[2] && f.z <= hi[2] && f.y >= lo[1] && f.y <= hi[1]
+    const inside = f.x >= lo[0] && f.x <= hi[0] && f.z >= lo[2] && f.z <= hi[2] && f.y <= hi[1]
     if (!inside) break
     const r = await pillar(b, item)
     if (r === 'no_item') return { placed, error: `out of ${item}` }
