@@ -8,6 +8,7 @@ const Gatherer = require('./gatherer')
 const Miner = require('./miner')
 const Agent = require('./agent')
 const Life = require('./life')
+const More = require('./more')
 const log = require('./log')
 
 class Controller {
@@ -33,7 +34,17 @@ class Controller {
     bot.on('chat', (c) => this.onChat(c))
     bot.on('spawn', () => this.onSpawn())
     bot.on('death', () => { this.stopTask(); this.report('you died and respawned') })
-    bot.on('respawn', () => setTimeout(() => this.protect(), 2500))
+    bot.on('respawn', () => {
+      setTimeout(() => this.protect(), 2500)
+      // recover dropped items at the place we died
+      const dp = bot.deathPos
+      if (dp && !this.task) setTimeout(() => this.startTask('recover items', async (signal) => {
+        await bot.goto(dp, 2, { signal, timeoutMs: 120000 })
+        await this.miner.pickup(signal, 12)
+        await bot.cont.equipBestArmor().catch(() => {}); await bot.cont.equipBestWeapon().catch(() => {})
+        this.report('recovered items near death spot. inventory: ' + JSON.stringify(bot.inventorySummary()))
+      }), 4000)
+    })
   }
 
   load () {
@@ -83,7 +94,9 @@ class Controller {
       rawSlots: b.inventory.map((it, i) => it ? `${i}:${it.network_id}x${it.count}` : null).filter(Boolean).join(' '),
       opPowers: this.opOk,
       nearbyHostileMobs: b.hostileMobs(16).slice(0, 5).map(m => `${m.type} (${Math.round(m.pos.distanceTo(b.pos))}m)`),
-      home: this.saved.home || null
+      home: this.saved.home || null,
+      goals: (this.saved.goals || []).slice(0, 5),
+      armor: b.armor.map(a => b.itemName(a)).filter(Boolean)
     }
   }
 
@@ -277,6 +290,12 @@ class Controller {
     if (!b.spawned || b.dead || !b.pos) return
     // refresh effects regularly (they last long, but respawns/milk clear them)
     if (this.cfg.protect && Date.now() - (this._protectAt || 0) > 10 * 60 * 1000 && !this._protecting) { this._protecting = true; this.protect().finally(() => { this._protecting = false; this._protectAt = Date.now() }) }
+    // water bucket clutch: falling fast with a water bucket -> place water below
+    if (b.physics.vel.y < -0.55 && !this._clutching && b.countItem(n => n === 'water_bucket') > 0) {
+      let below = null
+      for (let d = 1; d <= 6; d++) { const p = b.pos.floored().offset(0, -d, 0); const x = b.world.getBlock(p); if (x && x.solid) { below = p; break } }
+      if (below && b.pos.y - below.y < 5) { this._clutching = true; b.useItemOn(below, 'water_bucket').finally(() => setTimeout(() => { this._clutching = false }, 3000)) }
+    }
     // hunger: eat real food when low
     if (b.foods <= 12 && Date.now() - (this._ateAt || 0) > 20000) { this._ateAt = Date.now(); await b.eat() }
     // fight hostiles that come close (always) or when asked

@@ -3,6 +3,7 @@
 const { Vec3 } = require('vec3')
 const Miner = require('./miner')
 const Skills = require('./skills')
+const More = require('./more')
 
 let _bot = null
 const clean = (s) => String(s || '').replace(/[^\w .-]/g, '').trim().slice(0, 32)
@@ -21,6 +22,27 @@ const DEFS = [
   ['mine_at', 'Break exact blocks. Either give x,y,z for one block, or direction (front|back|left|right|up|down) + count to dig a line, e.g. "mine 3 blocks down" = direction down, count 3; "break the sugarcane in front" = direction front, count 1. Also works for plants (sugarcane is reeds).', { x: 'number', y: 'number', z: 'number', direction: 'string', count: 'number' }, []],
   ['place_at', 'Place one block (item from inventory) at x,y,z, or in a direction relative to you (front|back|left|right|up|down).', { item: 'string', x: 'number', y: 'number', z: 'number', direction: 'string' }, ['item']],
   ['fill', 'Fill a box region with a block from inventory, e.g. refill a hole with dirt. Coordinates of two opposite corners (use look/status to get positions). Only replaces air/water/grass.', { item: 'string', x1: 'number', y1: 'number', z1: 'number', x2: 'number', y2: 'number', z2: 'number' }, ['item', 'x1', 'y1', 'z1', 'x2', 'y2', 'z2']],
+  ['craft', 'Craft any item (gathers/crafts every ingredient, places a crafting table, smelts if needed). e.g. wooden_pickaxe, torch, bed, chest, furnace, iron_sword, bucket, shield, boat, bow, armor pieces.', { item: 'string', count: 'number' }, ['item']],
+  ['smelt', 'Smelt/cook items in a furnace (places one if needed): raw_iron, sand, beef, porkchop, chicken, potato, cobblestone, logs->charcoal.', { item: 'string', count: 'number' }, ['item']],
+  ['store', 'Put items into a chest (uses/places one near you). filter = regex of item names, empty = everything except tools/food/armor. Use for "samaan chest me rakh".', { filter: 'string' }, []],
+  ['fetch', 'Take items out of the known/nearest chest.', { item: 'string', count: 'number' }, ['item']],
+  ['container', 'Raw container control (anvil, grindstone, smithing, brewing stand, hopper, shulker, ender chest, chest, furnace...). action: open (x,y,z) | view | put (item,count,slot_type,slot) | take (slot,count,slot_type) | close.', { action: 'string', x: 'number', y: 'number', z: 'number', item: 'string', count: 'number', slot: 'number', slot_type: 'string' }, ['action']],
+  ['equip_gear', 'Wear the best armor you have and hold the best weapon.', {}, []],
+  ['farm', 'Farming. action: plant (seed optional, tills with hoe) | harvest (auto-replants) | collect_xp.', { action: 'string', seed: 'string' }, ['action']],
+  ['animal', 'Animals. type: cow|sheep|pig|chicken|horse|wolf|cat|...  action: feed|breed|milk|shear|tame|ride|kill (kill=hunt for food, then picks drops).', { type: 'string', action: 'string', item: 'string' }, ['type', 'action']],
+  ['fight', 'Fight. target = mob type (zombie, skeleton, creeper...) or empty for any hostile nearby; uses best sword/bow, strafes, eats and retreats if hurt, loots drops. Players are only attacked if the OWNER orders it.', { target: 'string', seconds: 'number' }, []],
+  ['explore', 'Explore to find something and remember it: village, desert_pyramid, jungle_temple, ocean_monument, mineshaft, stronghold, ancient_city, trial_chambers, woodland_mansion, pillager_outpost, ruined_portal, nether_fortress, bastion, end_city, dungeon, spawner, diamond, ancient_debris, chest, or any block name. scan_only=true just scans loaded area.', { what: 'string', minutes: 'number', scan_only: 'boolean' }, ['what']],
+  ['remember', 'Remember the current position (or given x,y,z) under a name (e.g. "farm", "iron cave").', { name: 'string', x: 'number', y: 'number', z: 'number' }, ['name']],
+  ['recall', 'List remembered places and distance/direction (compass) from you; includes home and base.', {}, []],
+  ['goto_place', 'Walk to a remembered place by name.', { name: 'string' }, ['name']],
+  ['use', 'Interact like a player. what: block (x,y,z or direction: door/gate/trapdoor/lever/button/bell/lectern/bed/chest/anything) | item (hold+use in air: eat, ender_pearl, firework_rocket, bow with hold_ms) | item_on (use item on block x,y,z: bucket water/lava, flint_and_steel, bone_meal, hoe, boat, spawn_egg, minecart) | entity (type; item optional) | mount/dismount.', { what: 'string', item: 'string', x: 'number', y: 'number', z: 'number', direction: 'string', type: 'string', hold_ms: 'number' }, ['what']],
+  ['shelter', 'Quickly wall yourself in (3x3x3 box) for night/danger.', {}, []],
+  ['tower', 'Pillar straight up n blocks (jump-place), also good to escape holes.', { n: 'number' }, []],
+  ['branch_mine', 'Strip/branch mine: go to level y (diamond ~ -58, iron 16) and dig a long tunnel.', { length: 'number', y: 'number' }, []],
+  ['portal', 'Nether portal. action: build (needs 10 obsidian + flint&steel) | enter (walk into nearest portal).', { action: 'string' }, ['action']],
+  ['jump_to', 'Sprint-jump (parkour) across a gap to x,y,z.', { x: 'number', y: 'number', z: 'number' }, ['x', 'y', 'z']],
+  ['enchant', 'Enchant an item at an enchanting table (places one if you have it). level 1-3 (needs lapis + xp).', { item: 'string', level: 'number' }, ['item']],
+  ['goal', 'Long-term goals. action: set (text) | list | done (text).', { action: 'string', text: 'string' }, ['action']],
   ['find_block', 'Search loaded world around you for a block type and report nearest coordinates (no moving).', { block: 'string' }, ['block']],
   ['collect_drops', 'Pick up dropped items lying around.', {}, []],
   ['give_item', 'Walk to a player and drop items from your inventory for them. item can be "all".', { player: 'string', item: 'string', count: 'number' }, ['player', 'item']],
@@ -128,6 +150,73 @@ async function run (c, name, args, ctx) {
         c.report(`fill finished: placed ${r.placed} ${args.item}${r.error ? ' (' + r.error + ')' : ''}`)
       })
       return 'started filling'
+    }
+    case 'craft': {
+      c.startTask('craft ' + args.item, async (signal) => {
+        const r = await More.makeItem(c, String(args.item), Math.max(1, Math.min(num(args.count, 1), 64)), signal)
+        c.report(`craft ${args.item}: ${r.ok ? 'done' : 'failed - ' + r.reason}. inventory: ${JSON.stringify(b.inventorySummary())}`)
+      })
+      return 'crafting started'
+    }
+    case 'smelt': c.startTask('smelt', async (signal) => { const r = await More.smeltItems(c, String(args.item), num(args.count, 1), signal); c.report(`smelt ${args.item}: ${r.ok ? 'got ' + r.got : 'failed - ' + r.reason}`) }); return 'smelting started'
+    case 'store': c.startTask('store', async (signal) => { const r = await More.storeItems(c, signal, args.filter); c.report(`store: ${r.ok ? 'moved ' + r.moved + ' items' : 'failed - ' + r.reason}`) }); return 'storing started'
+    case 'fetch': c.startTask('fetch', async (signal) => { const r = await More.fetchFromChest(c, String(args.item), num(args.count, 64), signal); c.report(`fetch ${args.item}: ${r.ok ? 'got ' + r.got : 'failed - ' + r.reason}`) }); return 'fetching started'
+    case 'container': {
+      const a = String(args.action || '')
+      if (a === 'open') { const o = await b.cont.openBlock(new Vec3(num(args.x, 0), num(args.y, 0), num(args.z, 0)).floored(), { aborted: false }); return o ? JSON.stringify(b.cont.view()) : 'could not open' }
+      if (a === 'view') return JSON.stringify(b.cont.view())
+      if (a === 'close') { await b.cont.close(); return 'closed' }
+      if (a === 'put') { const n = await b.cont.put(String(args.item) === 'all' ? 'all' : (x => x === args.item), num(args.count, 64), args.slot_type || 'container', args.slot === undefined ? null : num(args.slot, 0)); return 'moved ' + n }
+      if (a === 'take') { const n = await b.cont.take(num(args.slot, 0), num(args.count, 64), args.slot_type || 'container'); return 'took ' + n }
+      return 'unknown action'
+    }
+    case 'equip_gear': { const n = await b.cont.equipBestArmor(); await b.cont.equipBestWeapon(); return `armor pieces equipped: ${n}` }
+    case 'farm': {
+      const a = String(args.action || '')
+      c.startTask('farm ' + a, async (signal) => {
+        if (a === 'plant') { const r = await More.plant(c, signal, args.seed); c.report(`plant: ${r.ok ? 'planted ' + r.planted : 'failed - ' + r.reason}`) }
+        else if (a === 'harvest') { const n = await More.harvest(c, signal); c.report(`harvested ${n} crops. inventory: ${JSON.stringify(b.inventorySummary())}`) }
+        else if (a === 'collect_xp') { for (const m of [...b.mobs.values()].filter(m => m.type === 'xp_orb').slice(0, 15)) { if (signal.aborted) break; await b.goto(m.pos, 0.8, { signal, timeoutMs: 6000 }) } c.report('collected xp orbs') }
+      })
+      return 'farm task started'
+    }
+    case 'animal': c.startTask('animal', async (signal) => { const r = await More.animal(c, signal, String(args.type), String(args.action), args.item); c.report(`animal ${args.action} ${args.type}: ${r.ok ? 'ok' : 'failed - ' + r.reason}`) }); return 'animal task started'
+    case 'fight': {
+      const t = args.target ? String(args.target) : ''
+      const isPlayer = t && !!b.findPlayer(t)
+      if (isPlayer && !isOwner) return 'denied: only papa can order fights with players'
+      c.startTask('fight', async (signal) => { const r = await More.fight(c, signal, t, Math.min(num(args.seconds, 30), 120), isPlayer && isOwner); c.report(`fight finished: ${JSON.stringify(r)}`) })
+      return 'fighting'
+    }
+    case 'explore': {
+      if (args.scan_only) { const h = More.scan(c, String(args.what)); if (h[0]) More.remember(c, String(args.what), h[0]); return h.length ? JSON.stringify(h.slice(0, 3).map(p => `${p.x},${p.y},${p.z}`)) : 'none in loaded area' }
+      c.startTask('explore ' + args.what, async (signal) => { const r = await More.exploreFor(c, signal, String(args.what), Math.min(num(args.minutes, 6), 15)); c.report(`explore ${args.what}: ${r.ok ? 'found at ' + r.at : r.reason}`) })
+      return 'exploring'
+    }
+    case 'remember': { const p = args.x !== undefined ? new Vec3(num(args.x, 0), num(args.y, 64), num(args.z, 0)) : b.pos; More.remember(c, String(args.name), p); return 'remembered ' + args.name }
+    case 'recall': return JSON.stringify(More.compass(c))
+    case 'goto_place': { const pl = (c.saved.places || {})[String(args.name).toLowerCase()] || (String(args.name).toLowerCase() === 'home' ? c.saved.home : null); if (!pl) return 'unknown place'; c.startTask('goto ' + args.name, async (signal) => { await b.goto(new Vec3(pl.x, pl.y, pl.z), 2, { signal, timeoutMs: 180000 }) }); return 'walking' }
+    case 'use': {
+      const w = String(args.what)
+      const pos = () => args.x !== undefined ? new Vec3(num(args.x, 0), num(args.y, 0), num(args.z, 0)).floored() : b.pos.floored().plus(Skills.dirVec(b, args.direction || 'front') || Skills.facing(b))
+      if (w === 'block') { const p = pos(); if (!b.canReach(p, 4.5)) await b.goto(p, 3, { timeoutMs: 15000 }); await b.useBlock(p); await b.waitTicks(4); const blk = b.world.getBlock(p); return `used ${blk && blk.name} at ${p}; container open: ${JSON.stringify(b.cont.view())}` }
+      if (w === 'item') { const ok = await b.useItem(args.item, num(args.hold_ms, 0)); return ok ? 'used ' + args.item : 'dont have ' + args.item }
+      if (w === 'item_on') { const p = pos(); const ok = await b.useItemOn(p, args.item); await b.waitTicks(4); return ok ? `used ${args.item} on ${b.world.getBlock(p) && b.world.getBlock(p).name} at ${p}` : 'dont have ' + args.item }
+      if (w === 'entity' || w === 'mount') { const l = More.nearestMob(b, String(args.type || 'boat'), 12); if (!l[0]) return 'no such entity nearby'; await b.goto(l[0].pos, 2, { timeoutMs: 8000 }); await b.interactEntity(l[0], args.item); return 'interacted with ' + l[0].type }
+      if (w === 'dismount') { b.client.queue('interact', { action_id: 'leave_vehicle', target_entity_id: b.runtimeId, has_position: false }); return 'dismount sent' }
+      return 'unknown use'
+    }
+    case 'shelter': c.startTask('shelter', async (signal) => { const r = await More.shelter(c, signal); c.report(`shelter: ${JSON.stringify(r)}`) }); return 'building shelter'
+    case 'tower': c.startTask('tower', async (signal) => { const r = await More.tower(c, signal, Math.min(num(args.n, 5), 40)); c.report(`tower: ${JSON.stringify(r)}`) }); return 'towering up'
+    case 'branch_mine': c.startTask('branch_mine', async (signal) => { const r = await More.branchMine(c, signal, Math.min(num(args.length, 24), 128), args.y === undefined ? null : num(args.y, 0)); c.report(`branch_mine: ${JSON.stringify(r)} inventory: ${JSON.stringify(b.inventorySummary())}`) }); return 'mining tunnel'
+    case 'portal': c.startTask('portal', async (signal) => { const r = args.action === 'enter' ? await More.enterPortal(c, signal) : await More.buildPortal(c, signal); c.report(`portal ${args.action}: ${JSON.stringify(r)}`) }); return 'portal task'
+    case 'jump_to': c.startTask('jump_to', async (signal) => { const ok = await More.jumpTo(c, signal, num(args.x, 0), num(args.y, 64), num(args.z, 0)); c.report('jump ' + (ok ? 'landed' : 'missed')) }); return 'jumping'
+    case 'enchant': c.startTask('enchant', async (signal) => { const r = await More.enchant(c, signal, String(args.item), num(args.level, 1)); c.report(`enchant: ${JSON.stringify(r)}`) }); return 'enchanting'
+    case 'goal': {
+      c.saved.goals = c.saved.goals || []
+      if (args.action === 'set' && args.text) { c.saved.goals.push(String(args.text).slice(0, 120)); c.save && c.save(); return 'goal added' }
+      if (args.action === 'done') { c.saved.goals = c.saved.goals.filter(g => !g.toLowerCase().includes(String(args.text || '').toLowerCase())); c.save && c.save(); return 'goal done' }
+      return JSON.stringify(c.saved.goals)
     }
     case 'find_block': {
       const re = Miner.matcher(args.block)

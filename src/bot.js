@@ -8,6 +8,7 @@ const World = require('./world')
 const Physics = require('./physics')
 const Pathfinder = require('./pathfinder')
 const log = require('./log')
+const Containers = require('./containers')
 
 const EYE = 1.62
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
@@ -44,6 +45,8 @@ class Bot extends EventEmitter {
     this.items = new Map() // dropped item entities
     this.inventory = new Array(36).fill(null)
     this.selectedSlot = 0
+    this.armor = [null, null, null, null]
+    this.cont = new Containers(this)
     this.controls = { forward: false, jump: false, sprint: false }
     this.pendingBlockActions = []
     this.requestId = -1
@@ -86,6 +89,8 @@ class Bot extends EventEmitter {
     })
     const cl = this.client
     cl.on('start_game', p => { this.onStartGame(p); try { cl.write('request_chunk_radius', { chunk_radius: 8, max_radius: 8 }) } catch (e) { log.warn('chunk radius req failed: ' + e.message) } })
+    this.cont.attach(cl)
+    cl.on('inventory_content', p => { if (p.window_id === 'armor') (p.input || []).forEach((it, i) => { if (i < 4) this.armor[i] = it && it.network_id ? it : null }) })
     cl.on('item_registry', p => this.onItemRegistry(p))
     cl.on('spawn', () => this.onSpawn())
     cl.on('level_chunk', p => this.onLevelChunk(p).catch(e => log.debug('chunk err', e.message)))
@@ -351,6 +356,7 @@ class Bot extends EventEmitter {
   onDeath () {
     if (this.dead) return
     this.dead = true
+    if (this.pos) this.deathPos = this.pos.clone()
     this.stopMoving()
     log.warn('💀 Bot died. Respawning...')
     this.emit('death')
@@ -671,7 +677,7 @@ class Bot extends EventEmitter {
           request_id: reqId,
           actions: [{
             type_id: 'swap',
-            legacy_type_id: 0,
+            legacy_type_id: 2,
             source: { slot_type: { container_id: 'inventory' }, slot, stack_id: a?.stack_id ?? 0 },
             destination: { slot_type: { container_id: 'hotbar' }, slot: hb, stack_id: b?.stack_id ?? 0 }
           }],
@@ -831,7 +837,7 @@ class Bot extends EventEmitter {
     this.client.queue('item_stack_request', {
       requests: [{
         request_id: reqId,
-        actions: [{ type_id: 'drop', legacy_type_id: 0, count: n, source: { slot_type: { container_id: slot < 9 ? 'hotbar' : 'inventory' }, slot, stack_id: it.stack_id ?? 0 }, randomly: false }],
+        actions: [{ type_id: 'drop', legacy_type_id: 3, count: n, source: { slot_type: { container_id: slot < 9 ? 'hotbar' : 'inventory' }, slot, stack_id: it.stack_id ?? 0 }, randomly: false }],
         custom_names: [],
         cause: -1
       }]
@@ -885,6 +891,42 @@ class Bot extends EventEmitter {
   }
 
   // Eat the best food item we carry (hold right-click for ~1.7s). Returns true if something was eaten.
+  // ───── generic interactions ─────
+  async interactEntity (ent, itemName) {
+    if (itemName) await this.equip(itemName)
+    this.lookAt(ent.pos.offset(0, ent.username ? 1.0 : 0.6, 0))
+    await this.waitTicks(2)
+    const slot = this.selectedSlot
+    this.client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 }, transaction_type: 'item_use_on_entity', actions: [],
+        transaction_data: { entity_runtime_id: ent.runtimeId, action_type: 'interact', hotbar_slot: slot, hand: 'main_hand', held_item: this.toItemV4(this.inventory[slot]), player_pos: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z }, click_pos: { x: 0, y: 0, z: 0 } }
+      }
+    })
+    this.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: this.runtimeId, data: 0, has_swing_source: false, hand: 'main_hand' })
+    await this.waitTicks(4)
+  }
+
+  // use held item in the air (eat, throw pearl/egg/snowball, fireworks, bow draw when holdMs>0)
+  async useItem (itemName, holdMs = 0) {
+    if (itemName) { const sl = await this.equip(itemName); if (sl < 0) return false }
+    const slot = this.selectedSlot
+    const base = { hotbar_slot: slot, hand: 'main_hand', held_item: this.toItemV4(this.inventory[slot]), player_pos: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z } }
+    this.client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: { action_type: 'click_air', trigger_type: 'player_input', block_position: { x: 0, y: 0, z: 0 }, face: 255, ...base, click_pos: { x: 0, y: 0, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    if (holdMs > 0) {
+      await new Promise(r => setTimeout(r, holdMs))
+      this.client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_release', actions: [], transaction_data: { action_type: 'release', hotbar_slot: slot, held_item: this.toItemV4(this.inventory[slot]), head_position: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z } } } })
+    }
+    return true
+  }
+
+  // right-click a block with a specific item (bucket, hoe, seeds, flint&steel, bone meal, boat, spawn egg...)
+  async useItemOn (pos, itemName) {
+    if (itemName) { const sl = await this.equip(itemName); if (sl < 0) return false }
+    await this.useBlock(pos)
+    return true
+  }
+
   async eat () {
     const FOOD = ['golden_apple', 'cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'cooked_salmon', 'cooked_cod', 'bread', 'baked_potato', 'apple', 'carrot', 'melon_slice', 'sweet_berries', 'cookie', 'beef', 'porkchop', 'mutton', 'chicken', 'potato', 'beetroot']
     const name = FOOD.find(n => this.findSlot(n) >= 0)

@@ -83,6 +83,16 @@ class World {
     }
   }
 
+  // block state properties (e.g. growth age of crops)
+  props (pos) {
+    try {
+      const x = Math.floor(pos.x); const y = Math.floor(pos.y); const z = Math.floor(pos.z)
+      const col = this.getColumn(x >> 4, z >> 4); if (!col) return {}
+      const b = col.getBlock(new Vec3(x & 15, y, z & 15))
+      return (b.getProperties && b.getProperties()) || b.properties || {}
+    } catch (e) { return {} }
+  }
+
   isSolid (pos) {
     const b = this.getBlock(pos)
     if (!b) return false
