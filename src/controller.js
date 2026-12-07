@@ -19,6 +19,7 @@ class Controller {
     this.gatherer = new Gatherer(bot)
     this.miner = new Miner(bot)
     this.agent = new Agent(this, cfg)
+    this.mind = new (require('./mind'))(this)
     this.selfdev = new (require('./selfdev'))(this)
     this.life = new Life(this)
     this.lastRequester = ''
@@ -63,6 +64,7 @@ class Controller {
     if (process.env.TEST_CHAT && !this._chatTest) { this._chatTest = true; try { const l = JSON.parse(process.env.TEST_CHAT); l.forEach((m, i) => setTimeout(() => this.onChat({ username: m[0], message: m[1], whisper: false }), 9000 + i * 22000)) } catch (e) { log.error('bad TEST_CHAT') } }
     setTimeout(() => this.protect(), 4000)
     this.life.start()
+    if (!this.mindTimer) this.mindTimer = setInterval(() => this.mind.tick().catch(e => log.debug('mind', e.message)), 20000)
     if (!this.survTimer) this.survTimer = setInterval(() => this.survivalTick().catch(e => log.debug('surv', e.message)), 700)
     clearInterval(this.idleAgentTimer)
     if (this.cfg.autonomy) this.idleAgentTimer = setInterval(() => { if (!this.task && Date.now() - this.lastChatAt > 120000) this.agent.idle('Nobody asked for anything. If you feel like it, do something useful or fun like a normal player (mine, collect wood, explore nearby, check on players); otherwise do nothing.') }, this.cfg.autonomyMinutes * 60000)
@@ -97,6 +99,7 @@ class Controller {
       nearbyHostileMobs: b.hostileMobs(16).slice(0, 5).map(m => `${m.type} (${Math.round(m.pos.distanceTo(b.pos))}m)`),
       home: this.saved.home || null,
       goals: (this.saved.goals || []).slice(0, 5),
+      mind: this.mind.summary(),
       armor: b.armor.map(a => b.itemName(a)).filter(Boolean)
     }
   }
@@ -133,6 +136,7 @@ class Controller {
   // feedback from tasks → the AI decides if/what to say
   report (msg) {
     log.info('[report]', msg)
+    try { this.mind.note(msg, /failed|could not|died/.test(msg) ? 2 : 1) } catch (e) {}
     this.agent.notify(msg, this.lastRequester)
   }
 

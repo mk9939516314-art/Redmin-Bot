@@ -29,7 +29,7 @@ class Life {
     c.startTask('settle-in', async (signal) => {
       const st = c.saved
       if (!st.stage || st.stage === 'explore') { await this.explore(signal); if (signal.aborted) return; st.stage = 'house'; c.save() }
-      if (st.stage === 'house') { await this.buildHome(signal); if (signal.aborted) return; st.stage = 'done'; c.save() }
+      if (st.stage === 'house') { await this.buildHome(signal); if (signal.aborted) return; st.stage = 'done'; c.saved.mindReady = true; c.save() }
     })
   }
 
