@@ -141,6 +141,7 @@ func handle(conn *minecraft.Conn, listener *minecraft.Listener, remote string) {
 				return
 			}
 			if err := conn.WritePacket(pk); err != nil {
+				log.Printf("[bridge] write to bot failed (packet %T): %v", pk, err)
 				return
 			}
 		}
