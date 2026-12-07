@@ -94,6 +94,8 @@ async function placeAt (b, args, signal) {
 // Jump and place a block under our own feet (refill a hole from the inside / climb out)
 async function pillar (b, item) {
   const cell = b.pos.floored()
+  const roof = b.world.getBlock(cell.offset(0, 2, 0))
+  if (roof && !roof.replaceable && roof.name !== 'bedrock') await b.digBlock(cell.offset(0, 2, 0))
   b.controls.jump = true
   for (let i = 0; i < 14 && b.pos.y < cell.y + 1.05; i++) await b.waitTicks(1)
   b.controls.jump = false
