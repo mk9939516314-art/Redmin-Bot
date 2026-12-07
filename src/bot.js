@@ -248,6 +248,8 @@ class Bot extends EventEmitter {
     })
     cl.on('kick', p => { log.warn('Kicked:', JSON.stringify(p.message || p)); })
     cl.on('disconnect', p => { log.warn('Disconnected:', p.message || JSON.stringify(p)) })
+    cl.on('disconnect', p => log.warn('[kicked] ' + JSON.stringify(p, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 400)))
+    cl.on('error', e => log.warn('[client error] ' + (e && e.stack || e)))
     cl.on('close', (reason) => this.onClose(reason))
     cl.on('error', e => { log.error('Client error:', e.message || e); this.onClose('error') })
   }
@@ -263,7 +265,7 @@ class Bot extends EventEmitter {
     this.closed = true
     clearInterval(this.tickTimer)
     this.spawned = false
-    log.warn('Connection closed', reason || '')
+    log.warn('Connection closed', reason || '', new Error('trace').stack.split('\n').slice(2, 5).join(' | '))
     this.emit('end', reason)
   }
 
