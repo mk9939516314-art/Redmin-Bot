@@ -91,6 +91,17 @@ async function placeAt (b, args, signal) {
   return b.placeBlock(p, item)
 }
 
+// Jump and place a block under our own feet (refill a hole from the inside / climb out)
+async function pillar (b, item) {
+  const cell = b.pos.floored()
+  b.controls.jump = true
+  for (let i = 0; i < 14 && b.pos.y < cell.y + 1.05; i++) await b.waitTicks(1)
+  b.controls.jump = false
+  const r = await b.placeBlock(cell, item)
+  await b.waitTicks(6)
+  return r
+}
+
 // Fill a box with a block. Works bottom-up, repeats passes so supported blocks unlock the rest.
 async function fill (b, args, signal) {
   const item = String(args.item || args.block || 'dirt').toLowerCase().replace(/^minecraft:/, '')
@@ -99,6 +110,16 @@ async function fill (b, args, signal) {
   const lo = a.map((v, i) => Math.floor(Math.min(v, c[i]))); const hi = a.map((v, i) => Math.floor(Math.max(v, c[i])))
   if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) > 600) return { placed: 0, error: 'region too big (max 600)' }
   let placed = 0; let noItem = false
+  // standing inside the region (e.g. in the hole we just dug)? refill upwards from the inside
+  for (let guard = 0; guard < 12 && !signal.aborted; guard++) {
+    const f = b.pos.floored()
+    const inside = f.x >= lo[0] && f.x <= hi[0] && f.z >= lo[2] && f.z <= hi[2] && f.y >= lo[1] && f.y <= hi[1]
+    if (!inside) break
+    const r = await pillar(b, item)
+    if (r === 'no_item') return { placed, error: `out of ${item}` }
+    if (r === 'ok') placed++
+    else break
+  }
   for (let pass = 0; pass < 4 && !signal.aborted && !noItem; pass++) {
     let missing = 0
     for (let y = lo[1]; y <= hi[1] && !noItem; y++) for (let x = lo[0]; x <= hi[0]; x++) for (let z = lo[2]; z <= hi[2]; z++) {
