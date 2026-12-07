@@ -451,9 +451,6 @@ class Bot extends EventEmitter {
     const delta = this.pos.minus(before)
     const input = []
     if (this.controls.forward) input.push('up')
-    if (this.controls.back) input.push('down')
-    if (this.controls.left) input.push('left')
-    if (this.controls.right) input.push('right')
     if (this.controls.jump) input.push('jumping', 'jump_down', 'want_up', 'jump_current_raw')
     if (this.controls.jump && !this._wasJump) input.push('start_jumping', 'jump_pressed_raw')
     if (!this.controls.jump && this._wasJump) input.push('jump_released_raw')
@@ -466,7 +463,7 @@ class Bot extends EventEmitter {
     this._wasJump = this.controls.jump
     const blockActions = this.pendingBlockActions.splice(0)
     if (blockActions.length) input.push('block_action')
-    const mv = { x: (this.controls.left ? 1 : 0) - (this.controls.right ? 1 : 0), z: (this.controls.forward ? 1 : 0) - (this.controls.back ? 1 : 0) }
+    const mv = { x: 0, z: this.controls.forward ? 1 : 0 }
     const yr = this.yaw * Math.PI / 180; const pr = this.pitch * Math.PI / 180
     const packet = {
       pitch: this.pitch,
