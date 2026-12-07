@@ -112,9 +112,11 @@ func handle(conn *minecraft.Conn, listener *minecraft.Listener, remote string) {
 		for {
 			pk, err := conn.ReadPacket()
 			if err != nil {
+				log.Printf("[bridge] bot read error: %v", err)
 				return
 			}
 			if err := serverConn.WritePacket(pk); err != nil {
+				log.Printf("[bridge] write to server failed (packet %T): %v", pk, err)
 				var disc minecraft.DisconnectError
 				if errors.As(err, &disc) {
 					_ = listener.Disconnect(conn, disc.Error())
