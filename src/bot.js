@@ -8,6 +8,7 @@ const World = require('./world')
 const Physics = require('./physics')
 const Pathfinder = require('./pathfinder')
 const log = require('./log')
+const PLAYER_BUILT = /(planks|_slab|_stairs|fence|_door|trapdoor|glass|pane|wool|carpet|concrete|terracotta|brick|chest|barrel|bed$|furnace|smoker|crafting_table|table|bookshelf|lantern|torch|sign|banner|painting|frame|lectern|bell|anvil|hopper|dropper|dispenser|piston|lever|button|pressure_plate|rail|ladder|scaffolding|sea_lantern|glowstone|quartz_block|purpur|prismarine|polished|smooth_|cut_|chiseled|stripped_|copper_block|iron_block|gold_block|diamond_block|emerald_block|netherite_block|obsidian)/
 const Containers = require('./containers')
 
 const EYE = 1.62
@@ -42,6 +43,7 @@ class Bot extends EventEmitter {
     this.health = 20
     this.players = new Map() // runtimeId(string) -> {username, pos}
     this.playerList = new Map() // uuid -> username
+    this.locator = new Map() // waypoint uuid -> {pos}
     this.items = new Map() // dropped item entities
     this.inventory = new Array(36).fill(null)
     this.selectedSlot = 0
@@ -90,6 +92,18 @@ class Bot extends EventEmitter {
     const cl = this.client
     cl.on('start_game', p => { this.onStartGame(p); try { cl.write('request_chunk_radius', { chunk_radius: 8, max_radius: 8 }) } catch (e) { log.warn('chunk radius req failed: ' + e.message) } })
     this.cont.attach(cl)
+    // locator bar: server tells us where every player is, however far away
+    cl.on('locator_bar', p => {
+      for (const w of p.waypoints || []) {
+        const key = String(w.group_handle)
+        if (w.action === 'remove') { this.locator.delete(key); continue }
+        const wp = w.waypoint || {}
+        const wpos = wp.world_position && wp.world_position.position
+        const prev = this.locator.get(key) || {}
+        this.locator.set(key, { uuid: key, pos: wpos ? new Vec3(wpos.x, wpos.y, wpos.z) : prev.pos, dim: wp.world_position ? wp.world_position.dimension_id : prev.dim, actor: wp.actor_unique_id ?? prev.actor, at: Date.now() })
+      }
+      if (!this._locLog) { this._locLog = 1; log.info('[locator] first packet: ' + JSON.stringify(p, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 500)) }
+    })
     cl.on('inventory_content', p => { if (p.window_id === 'armor') (p.input || []).forEach((it, i) => { if (i < 4) this.armor[i] = it && it.network_id ? it : null }) })
     cl.on('item_registry', p => this.onItemRegistry(p))
     cl.on('spawn', () => this.onSpawn())
@@ -150,6 +164,7 @@ class Bot extends EventEmitter {
     })
     cl.on('take_item_entity', p => log.info('[item] take_item_entity runtime=' + p.runtime_entity_id + ' target=' + p.target + ' me=' + this.runtimeId))
     cl.on('packet', pk => {
+      this.lastPacketAt = Date.now()
       const n = pk && pk.data && pk.data.name
       if (n && /inv|slot|container|hotbar|stack|creative|mob_equip|player_armor/.test(n)) {
         this._pn = this._pn || {}; this._pn[n] = (this._pn[n] || 0) + 1
@@ -237,6 +252,12 @@ class Bot extends EventEmitter {
     cl.on('error', e => { log.error('Client error:', e.message || e); this.onClose('error') })
   }
 
+  rejoin () {
+    log.info('rejoin requested')
+    try { this.client.close() } catch (e) {}
+    setTimeout(() => this.onClose('rejoin'), 500)
+  }
+
   onClose (reason) {
     if (this.closed) return
     this.closed = true
@@ -288,6 +309,7 @@ class Bot extends EventEmitter {
     clearInterval(this.tickTimer)
     clearInterval(this.statusTimer)
     this.statusTimer = setInterval(() => log.info(`[status] pos=${this.pos && this.pos.floored()} known=${this.posKnown} chunks=${this.world.columns.size} ground=${this.physics.onGround} hp=${this.health} corr=${Date.now() - this.lastCorrection < 5000} sub=${JSON.stringify(this.subStats || {})} lvl=${JSON.stringify(this.lvlStats || {})} col=${this.world.groundY(Math.floor(this.pos.x), Math.floor(this.pos.z), 320)}`), 10000)
+    this.lastPacketAt = Date.now()
     this.tickTimer = setInterval(() => { try { this.tick() } catch (e) { log.error('tick', e.stack) } }, 50)
     this.emit('spawn')
   }
@@ -421,6 +443,9 @@ class Bot extends EventEmitter {
     const delta = this.pos.minus(before)
     const input = []
     if (this.controls.forward) input.push('up')
+    if (this.controls.back) input.push('down')
+    if (this.controls.left) input.push('left')
+    if (this.controls.right) input.push('right')
     if (this.controls.jump) input.push('jumping', 'jump_down', 'want_up', 'jump_current_raw')
     if (this.controls.jump && !this._wasJump) input.push('start_jumping', 'jump_pressed_raw')
     if (!this.controls.jump && this._wasJump) input.push('jump_released_raw')
@@ -433,7 +458,7 @@ class Bot extends EventEmitter {
     this._wasJump = this.controls.jump
     const blockActions = this.pendingBlockActions.splice(0)
     if (blockActions.length) input.push('block_action')
-    const mv = { x: 0, z: this.controls.forward ? 1 : 0 }
+    const mv = { x: (this.controls.left ? 1 : 0) - (this.controls.right ? 1 : 0), z: (this.controls.forward ? 1 : 0) - (this.controls.back ? 1 : 0) }
     const yr = this.yaw * Math.PI / 180; const pr = this.pitch * Math.PI / 180
     const packet = {
       pitch: this.pitch,
@@ -550,6 +575,23 @@ class Bot extends EventEmitter {
 
   // ───────────────────────── players ─────────────────────────
   itemByRuntime (rt) { for (const it of this.items.values()) if (it.runtimeId === String(rt)) return it; return null }
+
+  // position of an online player even when far away (rendered entity first, then locator bar)
+  locate (name) {
+    const vis = this.findPlayer(name)
+    if (vis) return { pos: vis.pos, visible: true, username: vis.username }
+    const real = this.resolveName(name) || name
+    if (!real) return null
+    for (const [uuid, un] of this.playerList) {
+      if (String(un).toLowerCase() !== String(real).toLowerCase()) continue
+      const w = this.locator.get(String(uuid))
+      if (w && w.pos) return { pos: w.pos, visible: false, username: un, ageMs: Date.now() - w.at }
+    }
+    // some servers use another id as the waypoint handle: if exactly one waypoint is not us, take it
+    const others = [...this.locator.values()].filter(w => w.pos)
+    if (others.length === 1 && this.onlinePlayers().length === 2) return { pos: others[0].pos, visible: false, username: real }
+    return null
+  }
 
   findPlayer (name) {
     name = this.resolveName(name) || name
@@ -753,7 +795,7 @@ class Bot extends EventEmitter {
     for (let i = 0; i < 12; i++) {
       await this.waitTicks(1)
       const b = this.world.getBlock(pos)
-      if (b && !b.replaceable) return 'ok'
+      if (b && !b.replaceable) { (this.placedByUs = this.placedByUs || new Set()).add(pos.toString()); return 'ok' }
     }
     return 'unconfirmed'
   }
@@ -788,10 +830,12 @@ class Bot extends EventEmitter {
     return null
   }
 
-  async digBlock (pos) {
+  async digBlock (pos, force = false) {
     pos = new Vec3(pos.x, pos.y, pos.z).floored()
     const b = this.world.getBlock(pos)
     if (!b || b.replaceable || b.name === 'bedrock' || b.liquid) return 'not_diggable'
+    // never wreck player-built things (houses, doors, chests...) unless explicitly forced or placed by us
+    if (!force && PLAYER_BUILT.test(b.name) && !(this.placedByUs && this.placedByUs.has(pos.toString()))) return 'protected'
     const tool = this.bestToolFor(b.name)
     if (tool) await this.equip(tool)
     const face = this.faceTowardsMe(pos)

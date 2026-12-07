@@ -222,38 +222,12 @@ async function animal (c, signal, type, action, item) {
   } catch (e) { return { ok: false, reason: e.message } }
 }
 
-// ───── combat ─────
+// ───── combat (see combat.js) ─────
 async function fight (c, signal, targetType, seconds = 30, allowPlayer = false) {
+  const Combat = require('./combat')
   const b = c.bot
-  await b.cont.equipBestArmor().catch(() => {})
-  const end = Date.now() + seconds * 1000; let hits = 0; let retreats = 0
-  while (!signal.aborted && Date.now() < end) {
-    let enemies
-    if (targetType) enemies = nearestMob(b, targetType, 24)
-    else enemies = b.hostileMobs(20)
-    if (allowPlayer && targetType && !enemies.length) { const pl = b.findPlayer && b.findPlayer(targetType); if (pl) enemies = [pl] }
-    if (!enemies.length) break
-    const e = enemies[0]
-    const d = e.pos.distanceTo(b.pos)
-    if (b.health < 7) { // retreat + heal
-      retreats++
-      await b.eat()
-      const away = b.pos.plus(b.pos.minus(e.pos).normalize().scaled(12))
-      await b.goto(away, 2, { signal, timeoutMs: 6000 })
-      if (b.health < 7 && retreats > 3) return { ok: false, hits, note: 'retreated, too hurt' }
-      continue
-    }
-    await b.cont.equipBestWeapon().catch(() => {})
-    if (d > 7 && has(b, 'bow') && (has(b, 'arrow') || has(b, 'spectral_arrow'))) { b.lookAt(e.pos.offset(0, 1 + d * 0.06, 0)); await b.useItem('bow', 900); await b.waitTicks(10); continue }
-    if (d > 2.6) { await b.goto(e.pos, 2, { signal, timeoutMs: 2500 }); continue }
-    // strafe a little while hitting
-    b.controls.left = Math.random() < 0.5; b.controls.right = !b.controls.left
-    await b.attack(e); hits++
-    await b.waitTicks(11)
-    b.controls.left = false; b.controls.right = false
-  }
-  await c.miner.pickup(signal, 8)
-  return { ok: true, hits }
+  if (allowPlayer && targetType && b.findPlayer(targetType)) return Combat.engage(c, signal, { seconds, player: () => b.findPlayer(targetType) })
+  return Combat.engage(c, signal, { seconds, type: targetType || null })
 }
 
 // ───── exploration / structures / places ─────
@@ -413,4 +387,29 @@ async function enchant (c, signal, item, level = 1) {
   return { ok: r.status === 'ok', status: r.status, window: v }
 }
 
-module.exports = { makeItem, ensureStation, smeltItems, storeItems, fetchFromChest, harvest, plant, animal, fight, scan, remember, exploreFor, compass, shelter, tower, branchMine, buildPortal, enterPortal, jumpTo, enchant, SIGS, nearestMob }
+// Long distance travel: hop toward the target, re-reading its position (player may move)
+async function travel (c, signal, target, opts = {}) {
+  const b = c.bot
+  const stop = opts.stop || 2.5
+  let fails = 0
+  const t0 = Date.now()
+  for (let hop = 0; hop < 120 && !signal.aborted && Date.now() - t0 < (opts.timeoutMs || 600000); hop++) {
+    const dest = typeof target === 'function' ? target() : target
+    if (!dest) return false
+    const d = Math.hypot(dest.x - b.pos.x, dest.z - b.pos.z)
+    if (d <= stop && Math.abs(dest.y - b.pos.y) < 6) return true
+    const step = Math.min(d, fails > 1 ? 14 : 28)
+    const dirx = (dest.x - b.pos.x) / (d || 1); const dirz = (dest.z - b.pos.z) / (d || 1)
+    // when blocked, try sidestepping left/right of the straight line
+    const side = fails > 0 ? ((fails % 2) ? 1 : -1) * Math.min(fails * 6, 24) : 0
+    const hx = b.pos.x + dirx * step - dirz * side; const hz = b.pos.z + dirz * step + dirx * side
+    let gy = b.world.groundY(Math.floor(hx), Math.floor(hz), Math.max(b.pos.y + 12, dest.y + 6))
+    if (gy === null) gy = d <= step ? dest.y : b.pos.y
+    const ok = await b.goto(new Vec3(hx, gy + (d <= step ? 0 : 1), hz), d <= step ? stop : 3, { signal, timeoutMs: 45000 })
+    if (!ok || b.pos.distanceTo(new Vec3(hx, b.pos.y, hz)) > 6) fails++; else fails = Math.max(0, fails - 1)
+    if (fails > 8) return false
+  }
+  return false
+}
+
+module.exports = { travel, makeItem, ensureStation, smeltItems, storeItems, fetchFromChest, harvest, plant, animal, fight, scan, remember, exploreFor, compass, shelter, tower, branchMine, buildPortal, enterPortal, jumpTo, enchant, SIGS, nearestMob }

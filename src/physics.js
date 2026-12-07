@@ -43,11 +43,14 @@ class Physics {
 
     // Horizontal intent
     let hx = 0; let hz = 0
-    if (controls.forward) {
+    const fwd = (controls.forward ? 1 : 0) - (controls.back ? 1 : 0)
+    const str = (controls.left ? 1 : 0) - (controls.right ? 1 : 0)
+    if (fwd || str) {
       const rad = controls.yaw * Math.PI / 180
-      const speed = this.inWater ? WATER_SPEED : (controls.sprint ? SPRINT : WALK)
-      hx = -Math.sin(rad) * speed
-      hz = Math.cos(rad) * speed
+      const len = Math.hypot(fwd, str)
+      const speed = (this.inWater ? WATER_SPEED : (controls.sprint && fwd > 0 ? SPRINT : WALK)) * (controls.sneak ? 0.3 : 1)
+      hx = (-Math.sin(rad) * fwd + Math.cos(rad) * str) / len * speed
+      hz = (Math.cos(rad) * fwd + Math.sin(rad) * str) / len * speed
     }
     this.vel.x = hx
     this.vel.z = hz

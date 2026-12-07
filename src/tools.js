@@ -43,6 +43,9 @@ const DEFS = [
   ['jump_to', 'Sprint-jump (parkour) across a gap to x,y,z.', { x: 'number', y: 'number', z: 'number' }, ['x', 'y', 'z']],
   ['enchant', 'Enchant an item at an enchanting table (places one if you have it). level 1-3 (needs lapis + xp).', { item: 'string', level: 'number' }, ['item']],
   ['goal', 'Long-term goals. action: set (text) | list | done (text).', { action: 'string', text: 'string' }, ['action']],
+  ['learn_skill', 'SELF-DEVELOPMENT (owner only): when asked for something you have no tool for, WRITE a new reusable skill. code = body of an async JS function with (api, args). api.tool(name,args) calls ANY of your tools and waits for it; api.sleep(ms); api.info(); api.say(t); api.blockAt(x,y,z); api.findBlocks(name,radius); api.entities(); api.pos(); api.log(t). Use await, loops must be bounded. No require/fetch/process. Then call run_skill.', { name: 'string', description: 'string', code: 'string' }, ['name', 'code']],
+  ['run_skill', 'Run a skill you learned earlier (see skills list in status).', { name: 'string', args: 'object' }, ['name']],
+  ['rejoin', 'Disconnect and rejoin the server (fresh connection, keeps inventory). Owner only.', {}, []],
   ['find_block', 'Search loaded world around you for a block type and report nearest coordinates (no moving).', { block: 'string' }, ['block']],
   ['collect_drops', 'Pick up dropped items lying around.', {}, []],
   ['give_item', 'Walk to a player and drop items from your inventory for them. item can be "all".', { player: 'string', item: 'string', count: 'number' }, ['player', 'item']],
@@ -85,20 +88,21 @@ async function run (c, name, args, ctx) {
     case 'status': return JSON.stringify(c.state())
     case 'stop': c.stopTask(); return 'stopped'
     case 'come_to': {
-      const p = b.findPlayer(args.player || me)
-      if (!p) return 'player not visible nearby (ask for coordinates, or use tp_player)'
-      c.startTask('come ' + p.username, async (signal) => {
-        const ok = await b.goto(p.pos, 2, { signal, timeoutMs: 120000 })
-        c.report(ok ? `reached ${p.username}` : `could not find a path to ${p.username}`)
+      const who = args.player || me
+      const loc = b.locate(who)
+      if (!loc) return 'cannot find that player anywhere (not online or no locator position)'
+      c.startTask('come ' + loc.username, async (signal) => {
+        const ok = await More.travel(c, signal, () => { const l = b.locate(who); return l && l.pos }, { stop: 2.5 })
+        c.report(ok ? `reached ${loc.username}` : `could not get to ${loc.username} (tried hop-by-hop)`)
       })
-      return 'walking to ' + p.username
+      return `walking to ${loc.username} (${Math.round(loc.pos.distanceTo(b.pos))} blocks away${loc.visible ? '' : ', tracking via locator bar'})`
     }
     case 'follow': {
       const pn = args.player || me
       c.startTask('follow ' + pn, async (signal) => {
         while (!signal.aborted) {
-          const p = b.findPlayer(pn)
-          if (!p) { await b.waitTicks(20); continue }
+          let p = b.findPlayer(pn)
+          if (!p) { const l = b.locate(pn); if (l && l.pos.distanceTo(b.pos) > 6) { await More.travel(c, signal, () => { const q = b.locate(pn); return q && q.pos }, { stop: 4, timeoutMs: 60000 }); continue } await b.waitTicks(20); continue }
           if (p.pos.distanceTo(b.pos) > 3) await b.goto(p.pos, 2.5, { signal, timeoutMs: 8000 })
           else { b.lookAt(p.pos.offset(0, 1.6, 0)); await b.waitTicks(10) }
         }
@@ -109,7 +113,7 @@ async function run (c, name, args, ctx) {
       const t = new Vec3(num(args.x, NaN), num(args.y, NaN), num(args.z, NaN))
       if ([t.x, t.y, t.z].some(Number.isNaN)) return 'bad coordinates'
       c.startTask('goto ' + t, async (signal) => {
-        const ok = await b.goto(t, 1.5, { signal, timeoutMs: 180000 })
+        const ok = await More.travel(c, signal, t, { stop: 1.8, timeoutMs: 600000 })
         c.report(ok ? 'arrived at ' + t : 'could not reach ' + t)
       })
       return 'walking'
@@ -218,6 +222,14 @@ async function run (c, name, args, ctx) {
       if (args.action === 'done') { c.saved.goals = c.saved.goals.filter(g => !g.toLowerCase().includes(String(args.text || '').toLowerCase())); c.save && c.save(); return 'goal done' }
       return JSON.stringify(c.saved.goals)
     }
+    case 'learn_skill': { if (!isOwner) return 'denied: only papa can teach new skills'; const r = c.selfdev.learn(args.name, args.description, args.code); return r.ok ? `skill ${r.name} saved. now call run_skill` : 'rejected: ' + r.reason }
+    case 'run_skill': {
+      const sk = c.selfdev.skills.get(String(args.name).toLowerCase())
+      if (!sk) return 'unknown skill; known: ' + c.selfdev.list().join(' | ')
+      c.selfdev.run(sk.name, args.args || {}, ctx).then(r => c.report(`skill ${sk.name}: ${r.ok ? 'finished ' + (r.result || '') : 'failed - ' + r.reason}`))
+      return 'skill started'
+    }
+    case 'rejoin': if (!isOwner) return 'denied: owner only'; setTimeout(() => b.rejoin(), 800); return 'rejoining in a moment'
     case 'find_block': {
       const re = Miner.matcher(args.block)
       const f = b.world.findBlocks(b.pos, n => re.test(n), 48, 3)

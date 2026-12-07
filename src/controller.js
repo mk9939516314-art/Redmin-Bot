@@ -19,6 +19,7 @@ class Controller {
     this.gatherer = new Gatherer(bot)
     this.miner = new Miner(bot)
     this.agent = new Agent(this, cfg)
+    this.selfdev = new (require('./selfdev'))(this)
     this.life = new Life(this)
     this.lastRequester = ''
     this.opOk = null
@@ -137,13 +138,14 @@ class Controller {
 
   isOwner (n) { return this.agent.isOwner(n) }
 
-  stopTask () {
+  stopTask (keepSkill) {
+    if (!keepSkill && this.skillRun) this.skillRun.aborted = true
     if (this.task) { this.task.signal.aborted = true; this.task = null }
     this.bot.stopMoving()
   }
 
   startTask (name, fn) {
-    this.stopTask()
+    this.stopTask(true)
     const signal = { aborted: false }
     const task = { name, signal }
     this.task = task
@@ -287,6 +289,7 @@ class Controller {
 
   async survivalTick () {
     const b = this.bot
+    if (b.spawned && b.lastPacketAt && Date.now() - b.lastPacketAt > 45000) { log.warn('watchdog: no packets for 45s, rejoining'); b.rejoin(); return }
     if (!b.spawned || b.dead || !b.pos) return
     // refresh effects regularly (they last long, but respawns/milk clear them)
     if (this.cfg.protect && Date.now() - (this._protectAt || 0) > 10 * 60 * 1000 && !this._protecting) { this._protecting = true; this.protect().finally(() => { this._protecting = false; this._protectAt = Date.now() }) }
@@ -303,6 +306,7 @@ class Controller {
     if (mobs.length) {
       const m = mobs[0]
       const d = m.pos.distanceTo(b.pos)
+      if (!this.task && d <= 6 && !this.cfg.noDefend) { this.startTask('defend', async (signal) => { const r = await require('./combat').engage(this, signal, { seconds: 20 }); this.report(`defended: ${JSON.stringify(r)}`) }); return }
       if (d <= 3.4) { if (Date.now() - (this._hitAt || 0) > 550) { this._hitAt = Date.now(); await b.attack(m) } } else if (!this.task && this.fightNow > Date.now()) { b.goto(m.pos, 2.5, { timeoutMs: 4000 }).catch(() => {}) }
     }
   }
@@ -327,18 +331,6 @@ class Controller {
       // greet players that just came close
       const last = this.lastSeen.get(near.username) || 0
       this.lastSeen.set(near.username, Date.now())
-    } else if (this._idle % 25 === 0) {
-      // look around randomly
-      b.yaw += (Math.random() - 0.5) * 120
-      b.pitch = (Math.random() - 0.5) * 30
-    }
-    // small walk every ~90s so the server never marks us AFK and it looks alive
-    if (this._idle % 90 === 0 && !near) {
-      const home = this.saved.home ? new Vec3(this.saved.home.x, this.saved.home.y, this.saved.home.z) : null
-      const center = home && home.distanceTo(b.pos) < 64 ? home : b.pos
-      const t = center.offset((Math.random() - 0.5) * 10, 0, (Math.random() - 0.5) * 10)
-      const g = b.world.groundY(Math.floor(t.x), Math.floor(t.z), t.y + 4)
-      if (g !== null) this.startTask('wander', async (signal) => { await b.goto(new Vec3(t.x, g + 1, t.z), 1.5, { signal, timeoutMs: 15000 }) })
     }
     // stock up building material when nobody needs us (autonomous survival)
     if (this.cfg.autoGather && this._idle % 600 === 0) {

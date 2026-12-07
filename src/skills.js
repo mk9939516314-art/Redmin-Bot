@@ -35,9 +35,39 @@ function look (b) {
     feet_block: nm(b, feet), below: nm(b, feet.offset(0, -1, 0)), above_head: nm(b, feet.offset(0, 2, 0)),
     in_front_feet_level: line(0), in_front_head_level: line(1), in_front_below: line(-1),
     left: nm(b, feet.plus(new Vec3(f.z, 0, -f.x))), right: nm(b, feet.plus(new Vec3(-f.z, 0, f.x))), behind: nm(b, feet.minus(f)),
+    scene: scene(b),
     nearby_block_counts: top, containers_and_beds: specials,
     items_on_ground: [...b.items.values()].filter(i => i.pos.distanceTo(b.pos) < 12).length
   })
+}
+
+const ARROWS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+function bearing (b, p) { const a = Math.atan2(p.x - b.pos.x, -(p.z - b.pos.z)); return ARROWS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8] }
+
+// compact awareness of everything around (entities, hazards, time) - cheap enough for every AI call
+function scene (b, radius = 40) {
+  const near = (p) => Math.round(p.distanceTo(b.pos))
+  const host = b.hostileMobs(radius).slice(0, 6).map(m => `${m.type} ${near(m.pos)}m ${bearing(b, m.pos)}`)
+  const hostSet = new Set(b.hostileMobs(radius).map(m => m))
+  const passive = {}
+  for (const m of b.mobs.values()) { if (hostSet.has(m) || m.pos.distanceTo(b.pos) > radius) continue; if (/^(item|xp_orb|arrow|boat|minecart|falling_block|armor_stand|painting|lightning_bolt|fishing_hook|thrown_trident|snowball|egg|ender_pearl|area_effect_cloud)$/.test(m.type)) continue; passive[m.type] = (passive[m.type] || 0) + 1 }
+  const players = [...b.players.values()].filter(p => p.pos.distanceTo(b.pos) <= radius).map(p => `${p.username} ${near(p.pos)}m ${bearing(b, p.pos)}`)
+  const items = [...b.items.values()].filter(i => i.pos.distanceTo(b.pos) < 16).length
+  const f = b.pos.floored()
+  const haz = []
+  for (let k = 0; k < 8; k++) {
+    const a = k * Math.PI / 4
+    for (let d = 1; d <= 6; d++) {
+      const x = Math.round(f.x + Math.sin(a) * d); const z = Math.round(f.z - Math.cos(a) * d)
+      const g = b.world.groundY(x, z, f.y + 3)
+      const blk = b.world.getBlock(new Vec3(x, f.y, z)); const blkB = b.world.getBlock(new Vec3(x, f.y - 1, z))
+      const nmF = (blk && blk.name) || ''; const nmB = (blkB && blkB.name) || ''
+      if (/lava/.test(nmF + nmB)) { haz.push(`lava ${d}m ${ARROWS[k]}`); break }
+      if (g !== null && f.y - g > 3) { haz.push(`drop ${f.y - g} ${d}m ${ARROWS[k]}`); break }
+      if (/water/.test(nmF + nmB) && d <= 3) { haz.push(`water ${d}m ${ARROWS[k]}`); break }
+    }
+  }
+  return `hostile[${host.join('; ')}] animals${JSON.stringify(passive)} players[${players.join('; ')}] items=${items} hazards[${[...new Set(haz)].slice(0, 5).join('; ')}] day=${!b.isNight()} facing=${cardinal(facing(b))}`
 }
 
 async function reach (b, p, signal, range = 3.5) {
@@ -52,7 +82,7 @@ async function mineAt (b, args, signal) {
     const blk = b.world.getBlock(p)
     if (!blk || blk.name === 'air') return 'air'
     if (!(await reach(b, p, signal))) return 'unreachable'
-    const r = await b.digBlock(p)
+    const r = await b.digBlock(p, args.x !== undefined)
     await b.waitTicks(8)
     if (r === 'ok') done.push(blk.name)
     return r
@@ -142,4 +172,4 @@ async function fill (b, args, signal) {
   return { placed, error: noItem ? `out of ${item}` : null }
 }
 
-module.exports = { look, mineAt, placeAt, fill, facing, dirVec }
+module.exports = { scene, bearing, look, mineAt, placeAt, fill, facing, dirVec }

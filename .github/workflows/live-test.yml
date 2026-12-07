@@ -33,6 +33,7 @@ jobs:
       - name: Run bot
         env:
           RUN_MINUTES: ${{ github.event.inputs.minutes }}
+          BOT_NAME: 'RedminDev'
           EXPLORE_MINUTES: '0.3'
           AUTONOMY: 'false'
           TEST_SCRIPT: ${{ github.event.inputs.script }}
