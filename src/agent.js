@@ -12,6 +12,27 @@ class Agent {
     this.lastCall = 0
     this.pendingNotes = []
     this.tools = Tools.defs()
+    this.models = [cfg.aiModel, ...(/^(AQ\.|AIza)/.test(cfg.aiKey || '') ? ['gemini-2.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-flash-latest'] : [])].filter((m, i, a) => m && a.indexOf(m) === i)
+    this.coolUntil = new Map() // model -> timestamp when usable again
+    this.stamps = [] // call timestamps (rpm limiter)
+    this.rpm = Number(cfg.aiRpm) || 12
+    this.day = ''; this.dayCalls = 0; this.dayCap = Number(cfg.aiDaily) || 1200
+  }
+
+  // pick first model that is not cooling down
+  pickUsable () {
+    const now = Date.now()
+    for (const m of this.models) if ((this.coolUntil.get(m) || 0) <= now) return m
+    return null
+  }
+
+  async throttle () {
+    for (;;) {
+      const now = Date.now()
+      this.stamps = this.stamps.filter(t => now - t < 60000)
+      if (this.stamps.length < this.rpm) { this.stamps.push(now); return }
+      await new Promise(r => setTimeout(r, this.stamps[0] + 60000 - now + 50))
+    }
   }
 
   enabled () { return !!this.cfg.aiKey }
@@ -37,6 +58,12 @@ Messages arrive as "[chat] name: text" (owner has [OWNER] too), or "[event] ..."
   // called for chat that should get a response
   chat (username, message, whisper) {
     const tag = this.isOwner(username) ? '[OWNER] ' : ''
+    this.pending = this.pending || 0
+    if (!tag) {
+      this._last = this._last || new Map()
+      if (this.pending >= 2 || Date.now() - (this._last.get(username) || 0) < 6000) { this.overhear(username, message); return Promise.resolve() }
+      this._last.set(username, Date.now())
+    }
     return this.enqueue({ text: `[chat]${whisper ? '[whisper]' : ''} ${tag}${username}: ${message}`, requester: username })
   }
 
@@ -52,26 +79,34 @@ Messages arrive as "[chat] name: text" (owner has [OWNER] too), or "[event] ..."
     clearTimeout(this._noteTimer)
     this._noteTimer = setTimeout(() => {
       const notes = this.pendingNotes.splice(0)
+      const mine = requester || this.c.lastRequester
+      if (!mine || Date.now() - (this.c.lastChatAt || 0) > 300000) { for (const n of notes) this.history.push({ role: 'user', content: '[event] ' + n }); this.trim(); return }
       if (notes.length) this.enqueue({ text: '[event] ' + notes.join(' | '), requester: requester || this.c.lastRequester || '' })
     }, 2500)
   }
 
   idle (text) { return this.enqueue({ text: '[idle] ' + text, requester: '' }) }
 
-  trim () { if (this.history.length > 40) this.history.splice(0, this.history.length - 40) }
+  trim () { if (this.history.length > 24) this.history.splice(0, this.history.length - 24) }
 
   enqueue (ev) {
     if (!this.enabled()) { if (!this._warned) { this._warned = true; log.warn('AI_API_KEY nahi hai — Redmin bol nahi payega. .env me AI_API_KEY daalo.') } return Promise.resolve() }
-    this.queue = this.queue.then(() => this.run(ev)).catch(e => log.error('agent', e.stack))
+    this.pending = (this.pending || 0) + 1
+    this.queue = this.queue.then(() => this.run(ev)).finally(() => { this.pending-- }).catch(e => log.error('agent', e.stack))
     return this.queue
+  }
+
+  compactState () {
+    const st = this.c.state(); delete st.rawSlots; delete st.opPowers
+    return JSON.stringify(st)
   }
 
   async run (ev) {
     const ctx = { requester: ev.requester, owner: this.isOwner(ev.requester) }
-    const messages = [{ role: 'system', content: this.system() }, ...this.history, { role: 'user', content: ev.text + '\n[state] ' + JSON.stringify(this.c.state()) }]
+    const messages = [{ role: 'system', content: this.system() }, ...this.history, { role: 'user', content: ev.text + '\n[state] ' + this.compactState() }]
     const did = []
     for (let step = 0; step < 8; step++) {
-      const wait = 1200 - (Date.now() - this.lastCall)
+      const wait = 400 - (Date.now() - this.lastCall)
       if (wait > 0) await new Promise(r => setTimeout(r, wait))
       const msg = await this.call(messages)
       this.lastCall = Date.now()
@@ -107,14 +142,40 @@ Messages arrive as "[chat] name: text" (owner has [OWNER] too), or "[event] ..."
   }
 
   async call (messages, retry = 0) {
-    const body = { model: this.cfg.aiModel, temperature: 0.7, messages, tools: this.tools, tool_choice: 'auto' }
+    const today = new Date().toISOString().slice(0, 10)
+    if (this.day !== today) { this.day = today; this.dayCalls = 0 }
+    if (this.dayCalls >= this.dayCap) { if (!this._capWarned) { this._capWarned = true; log.warn('AI daily call cap reached (' + this.dayCap + '), staying quiet until tomorrow') } return null }
+    let model = this.pickUsable()
+    if (!model) {
+      const soonest = Math.min(...this.models.map(m => this.coolUntil.get(m) || 0))
+      const w = soonest - Date.now()
+      if (w > 20000) { log.warn('AI: all models rate limited for ' + Math.round(w / 1000) + 's'); return null }
+      await new Promise(r => setTimeout(r, Math.max(w, 500))); model = this.pickUsable()
+      if (!model) return null
+    }
+    await this.throttle()
+    this.dayCalls++
+    const body = { model, temperature: 0.7, messages, tools: this.tools, tool_choice: 'auto' }
     try {
       const url = this.cfg.aiBaseUrl.replace(/\/$/, '') + '/chat/completions'
       const ctrl = new AbortController()
       const t = setTimeout(() => ctrl.abort(), 40000)
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.cfg.aiKey }, body: JSON.stringify(body), signal: ctrl.signal }).finally(() => clearTimeout(t))
-      if (res.status === 429 && retry < 2) { await new Promise(r => setTimeout(r, 8000 * (retry + 1))); return this.call(messages, retry + 1) }
-      if (res.status === 404 && retry < 2 && await this.pickModel()) return this.call(messages, retry + 1)
+      if (res.status === 429) {
+        const txt = await res.text()
+        const m = /retry in ([\d.]+)s/i.exec(txt) || /"retryDelay":\s*"(\d+)s"/.exec(txt)
+        const secs = m ? Math.ceil(Number(m[1])) : 30
+        const daily = /PerDay/i.test(txt)
+        this.coolUntil.set(model, Date.now() + (daily ? 6 * 3600 : Math.max(secs, 5)) * 1000)
+        log.warn(`AI ${model} rate limited (${daily ? 'daily quota' : secs + 's'}) -> trying another model`)
+        if (retry < this.models.length) return this.call(messages, retry + 1)
+        return null
+      }
+      if (res.status === 404 || res.status === 400) {
+        const txt = await res.text()
+        if (/not found|no longer available|not supported/i.test(txt)) { this.coolUntil.set(model, Date.now() + 24 * 3600 * 1000); log.warn(`AI model ${model} unavailable, trying next`); if (retry < this.models.length) return this.call(messages, retry + 1) }
+        log.warn('AI API error', res.status, txt.slice(0, 200)); return null
+      }
       if (!res.ok) { log.warn('AI API error', res.status, (await res.text()).slice(0, 300)); return null }
       const j = await res.json()
       return j.choices?.[0]?.message || null
