@@ -91,6 +91,11 @@ class Bot extends EventEmitter {
     })
     const cl = this.client
     cl.on('start_game', p => { this.onStartGame(p); try { cl.write('request_chunk_radius', { chunk_radius: 8, max_radius: 8 }) } catch (e) { log.warn('chunk radius req failed: ' + e.message) } })
+    this._sent = []; this._recv = []
+    const q0 = cl.queue.bind(cl); const w0 = cl.write.bind(cl)
+    cl.queue = (n, p) => { this._sent.push(n); if (this._sent.length > 14) this._sent.shift(); return q0(n, p) }
+    cl.write = (n, p) => { this._sent.push('w:' + n); if (this._sent.length > 14) this._sent.shift(); return w0(n, p) }
+    cl.on('packet', pk => { this._recv.push(pk && pk.data && pk.data.name); if (this._recv.length > 10) this._recv.shift() })
     this.cont.attach(cl)
     // locator bar: server tells us where every player is, however far away
     cl.on('locator_bar', p => {
@@ -265,6 +270,7 @@ class Bot extends EventEmitter {
     this.closed = true
     clearInterval(this.tickTimer)
     this.spawned = false
+    log.warn('[close-debug] last sent: ' + (this._sent || []).join(',') + ' | last recv: ' + (this._recv || []).join(','))
     log.warn('Connection closed', reason || '', new Error('trace').stack.split('\n').slice(4, 12).join(' | '))
     this.emit('end', reason)
   }
