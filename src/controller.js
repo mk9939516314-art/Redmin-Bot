@@ -19,8 +19,6 @@ class Controller {
     this.gatherer = new Gatherer(bot)
     this.miner = new Miner(bot)
     this.agent = new Agent(this, cfg)
-    this.mind = new (require('./mind'))(this)
-    this.selfdev = new (require('./selfdev'))(this)
     this.life = new Life(this)
     this.lastRequester = ''
     this.opOk = null
@@ -28,6 +26,8 @@ class Controller {
     this.lastSeen = new Map()
     this.statePath = path.join(cfg.dataFolder, 'state.json')
     this.saved = this.load()
+    this.mind = new (require('./mind'))(this)
+    this.selfdev = new (require('./selfdev'))(this)
     this.cooldown = new Map()
     this.talking = new Map()
     this.lastChatAt = 0
