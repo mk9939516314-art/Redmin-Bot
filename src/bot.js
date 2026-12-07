@@ -265,7 +265,7 @@ class Bot extends EventEmitter {
     this.closed = true
     clearInterval(this.tickTimer)
     this.spawned = false
-    log.warn('Connection closed', reason || '', new Error('trace').stack.split('\n').slice(2, 5).join(' | '))
+    log.warn('Connection closed', reason || '', new Error('trace').stack.split('\n').slice(4, 12).join(' | '))
     this.emit('end', reason)
   }
 
