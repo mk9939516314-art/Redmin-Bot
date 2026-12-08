@@ -136,6 +136,7 @@ class Containers {
     await this.bot.useBlock(pos)
     const c = await this.waitOpen(3000)
     if (c) await sleep(250)
+    else log.info(`[open] failed ${JSON.stringify(pos)} block=${(this.bot.world.getBlock(pos) || {}).name} rid=${this.bot.world.runtimeIdOf(pos)} recv=${(this.bot._recv || []).join(',')}`)
     return c
   }
 

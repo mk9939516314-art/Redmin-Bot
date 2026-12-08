@@ -649,7 +649,7 @@ class Bot extends EventEmitter {
           action_type: 'click_block', trigger_type: 'player_input', block_position: { x: pos.x, y: pos.y, z: pos.z }, face: 1,
           hotbar_slot: slot, hand: 'main_hand', held_item: this.toItemV4(this.inventory[slot]),
           player_pos: { x: this.pos.x, y: this.pos.y + EYE, z: this.pos.z }, click_pos: { x: 0.5, y: 0.5, z: 0.5 },
-          block_runtime_id: this.world.getBlockStateId ? this.world.getBlockStateId(pos) : 0, client_prediction: 'success', client_cooldown_state: 'off'
+          block_runtime_id: this.world.runtimeIdOf(pos), client_prediction: 'success', client_cooldown_state: 'off'
         }
       }
     })
