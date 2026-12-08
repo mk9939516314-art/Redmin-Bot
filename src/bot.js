@@ -138,11 +138,10 @@ class Bot extends EventEmitter {
       if (Date.now() - (this._pubLog || 0) > 3000) { this._pubLog = Date.now(); const c = p.coordinates; log.info(`[sync] server thinks we are at (${c.x}, ${c.y}, ${c.z}); we think ${this.pos && this.pos.floored()} (${this.pos ? Math.round(Math.hypot(c.x - this.pos.x, c.z - this.pos.z)) : '?'} blocks apart)`) }
     })
     cl.on('set_time', p => { this.dayTime = Number(p.time) })
-    cl.on('set_health', p => { this.health = p.health })
-    cl.on('update_attributes', p => {
+        cl.on('update_attributes', p => {
       if (BigInt(p.runtime_entity_id) !== BigInt(this.runtimeId)) return
       for (const a of p.attributes || []) {
-        if (a.name === 'minecraft:health') this.health = a.current
+        if (a.name === 'minecraft:health') { if (a.current > 0 || this.dead) this.health = a.current; else log.info('[attr] ignored health=' + a.current + ' max=' + a.max) }
         else if (a.name === 'minecraft:player.hunger') this.foods = a.current
       }
     })
@@ -195,7 +194,7 @@ class Bot extends EventEmitter {
       this._wins = this._wins || new Set(); if (!this._wins.has(String(p.window_id))) { this._wins.add(String(p.window_id)); log.debug('inventory_content window', p.window_id, (p.input || []).length) }
       if (w !== 'inventory' && w !== 'hotbar') return
       ;(p.input || []).forEach((it, i) => { if (i < 36) this.inventory[i] = it && it.network_id ? it : null })
-      log.info(`[inv] content window=${p.window_id} nonEmpty=${(p.input || []).filter(i => i && i.network_id).length}`)
+      if (!this._invLog || Date.now() - this._invLog > 30000) { this._invLog = Date.now(); log.info(`[inv] content window=${p.window_id} nonEmpty=${(p.input || []).filter(i => i && i.network_id).length}`) }
       this.emit('inventory')
     })
     cl.on('inventory_slot', p => {
@@ -237,8 +236,8 @@ class Bot extends EventEmitter {
       if (BigInt(p.runtime_entity_id) === BigInt(this.runtimeId)) this.selectedSlot = p.selected_slot
     })
     cl.on('set_health', p => {
-      this.health = p.health
-      if (p.health <= 0) this.onDeath()
+      if (p.health > 0) this.health = p.health
+      else { log.info('[health] set_health ' + p.health); this.onDeath() }
     })
     cl.on('respawn', p => this.onRespawn(p))
     cl.on('set_player_game_type', p => { this.gamemode = p.gamemode })
