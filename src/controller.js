@@ -27,6 +27,7 @@ class Controller {
     this.statePath = path.join(cfg.dataFolder, 'state.json')
     this.saved = this.load()
     this.mind = new (require('./mind'))(this)
+    this.modes = new (require('./modes'))(this)
     this.selfdev = new (require('./selfdev'))(this)
     this.cooldown = new Map()
     this.talking = new Map()
@@ -64,6 +65,7 @@ class Controller {
     if (process.env.TEST_CHAT && !this._chatTest) { this._chatTest = true; try { const l = JSON.parse(process.env.TEST_CHAT); l.forEach((m, i) => setTimeout(() => this.onChat({ username: m[0], message: m[1], whisper: false }), 9000 + i * 22000)) } catch (e) { log.error('bad TEST_CHAT') } }
     setTimeout(() => this.protect(), 4000)
     this.life.start()
+    if (this.cfg.modes !== false) this.modes.start()
     if (!this.mindTimer) this.mindTimer = setInterval(() => this.mind.tick().catch(e => log.debug('mind', e.message)), 20000)
     if (!this.survTimer) this.survTimer = setInterval(() => this.survivalTick().catch(e => log.debug('surv', e.message)), 700)
     clearInterval(this.idleAgentTimer)
@@ -151,7 +153,7 @@ class Controller {
   startTask (name, fn) {
     this.stopTask(true)
     const signal = { aborted: false }
-    const task = { name, signal }
+    const task = { name, signal, fn, retries: 0, moving: /goto|come|follow|mine|explore|travel|harvest|collect|fetch|branch|walk|jump/i.test(name) }
     this.task = task
     task.promise = (async () => {
       try { await fn(signal) } catch (e) { log.error(`task ${name} failed`, e.stack) }
