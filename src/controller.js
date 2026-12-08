@@ -28,6 +28,8 @@ class Controller {
     this.saved = this.load()
     this.mind = new (require('./mind'))(this)
     this.modes = new (require('./modes'))(this)
+    this.oracle = new (require('./oracle'))(this)
+    this.persona = new (require('./persona'))(this)
     this.selfdev = new (require('./selfdev'))(this)
     this.cooldown = new Map()
     this.talking = new Map()
@@ -66,6 +68,7 @@ class Controller {
     setTimeout(() => this.protect(), 4000)
     this.life.start()
     if (this.cfg.modes !== false) this.modes.start()
+    this.oracle.start(); if (this.cfg.persona !== false) this.persona.start()
     if (!this.mindTimer) this.mindTimer = setInterval(() => this.mind.tick().catch(e => log.debug('mind', e.message)), 20000)
     if (!this.survTimer) this.survTimer = setInterval(() => this.survivalTick().catch(e => log.debug('surv', e.message)), 700)
     clearInterval(this.idleAgentTimer)
@@ -123,6 +126,7 @@ class Controller {
   }
 
   onChat ({ username, message, whisper }) {
+    try { this.persona.onEvent('chat') } catch (e) {}
     log.info(`<${username}> ${message}`)
     this.lastChatAt = Date.now()
     if (this.cfg.ignore.includes(username.toLowerCase())) return
@@ -139,6 +143,7 @@ class Controller {
   report (msg) {
     log.info('[report]', msg)
     try { this.mind.note(msg, /failed|could not|died/.test(msg) ? 2 : 1) } catch (e) {}
+    try { if (/failed|could not|stuck|cannot|nahi/i.test(msg)) this.persona.onEvent('fail'); else if (/diamonds? (ho gaye|mil)|papa ye lo/i.test(msg)) this.persona.onEvent('win') } catch (e) {}
     this.agent.notify(msg, this.lastRequester)
   }
 

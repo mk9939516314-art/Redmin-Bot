@@ -90,7 +90,7 @@ class Bot extends EventEmitter {
       }
     })
     const cl = this.client
-    cl.on('start_game', p => { this.onStartGame(p); try { cl.write('request_chunk_radius', { chunk_radius: 8, max_radius: 8 }) } catch (e) { log.warn('chunk radius req failed: ' + e.message) } })
+    cl.on('start_game', p => { this.onStartGame(p); try { cl.write('request_chunk_radius', { chunk_radius: 12, max_radius: 12 }) } catch (e) { log.warn('chunk radius req failed: ' + e.message) } })
     this._sent = []; this._recv = []
     const q0 = cl.queue.bind(cl); const w0 = cl.write.bind(cl)
     cl.queue = (n, p) => { this._sent.push(n); if (this._sent.length > 14) this._sent.shift(); return q0(n, p) }

@@ -78,6 +78,15 @@ class Mind {
       const prey = ['cow', 'pig', 'sheep', 'chicken'].find(t => More.nearestMob(b, t, 40).length)
       if (prey) { c.startTask('hunt', async (signal) => { const r = await More.animal(c, signal, prey, 'kill'); const raw = ['beef', 'porkchop', 'mutton', 'chicken'].find(i => b.countItem(x => x === i) > 0); if (raw) await More.smeltItems(c, raw, 4, signal); this.note(`hunted ${prey}: ${r.ok}`, 2) }); return }
     }
+    // 1b) autonomous quest chain (wood -> stone -> iron -> diamonds ...), backs off after failures, yields to people talking to it
+    if (c.cfg.autonomy !== false && Date.now() - (c.lastChatAt || 0) > 90000 && Date.now() > (this.questCool || 0) && (c.saved.mindReady || c.saved.stage === 'done' || c.cfg.autonomy === true)) {
+      this.questCool = Date.now() + 15000
+      c.startTask('quest', async (signal) => {
+        const r = await require('./quest').auto(c, signal)
+        if (!r.ok) { this.failures.set('quest ' + r.stage, (this.failures.get('quest ' + r.stage) || 0) + 1); this.questCool = Date.now() + 60000 * Math.min(10, this.failures.get('quest ' + r.stage)); this.note(`quest ${r.stage} failed: ${r.reason}`, 2) } else this.questCool = Date.now() + 600000
+      })
+      return
+    }
     // 2) self-development: craft the next missing basic (once per few minutes, skip things that keep failing)
     if (c.cfg.autoDevelop !== false && Date.now() - this.lastDev > 120000 && (c.saved.mindReady || c.saved.stage === 'done')) {
       this.lastDev = Date.now()

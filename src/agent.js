@@ -101,6 +101,8 @@ Messages arrive as "[chat] name: text" (owner has [OWNER] too), or "[event] ..."
     const st = this.c.state(); delete st.rawSlots; delete st.opPowers
     st.skills = (this.c.selfdev ? this.c.selfdev.list() : []).slice(0, 12)
     try { st.scene = require('./skills').scene(this.c.bot) } catch (e) {}
+    try { st.knownUnderground = this.c.oracle.summary(this.c.bot.pos) } catch (e) {}
+    try { st.mood = Object.fromEntries(Object.entries(this.c.persona.mood).map(([k, v]) => [k, Math.round(v * 100) / 100])) } catch (e) {}
     try { const lp = {}; for (const [uuid, un] of this.c.bot.playerList) { const w = this.c.bot.locator.get(String(uuid)); if (w && w.pos && un !== this.c.cfg.username) lp[un] = `${Math.round(w.pos.distanceTo(this.c.bot.pos))}m away at ${Math.floor(w.pos.x)},${Math.floor(w.pos.y)},${Math.floor(w.pos.z)}` } st.playerLocations = lp } catch (e) {}
     return JSON.stringify(st)
   }

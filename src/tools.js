@@ -45,6 +45,8 @@ const DEFS = [
   ['goal', 'Long-term goals. action: set (text) | list | done (text).', { action: 'string', text: 'string' }, ['action']],
   ['learn_skill', 'SELF-DEVELOPMENT (owner only): when asked for something you have no tool for, WRITE a new reusable skill. code = body of an async JS function with (api, args). api.tool(name,args) calls ANY of your tools and waits for it; api.sleep(ms); api.info(); api.say(t); api.blockAt(x,y,z); api.findBlocks(name,radius); api.entities(); api.pos(); api.log(t). Use await, loops must be bounded. No require/fetch/process. Then call run_skill.', { name: 'string', description: 'string', code: 'string' }, ['name', 'code']],
   ['run_skill', 'Run a skill you learned earlier (see skills list in status).', { name: 'string', args: 'object' }, ['name']],
+  ['quest', 'Autonomous player progression driven by what you know of the world: goal auto (wood->stone->coal->iron->iron gear->diamonds), iron, or diamonds (dive deep, mine diamonds you can see through walls, craft diamond gear, give the rest to the owner, stair out). count = diamonds wanted.', { goal: 'string', count: 'number' }, []],
+  ['oracle', 'Ask your world knowledge (sees ALL loaded chunks through walls, ~190 blocks): where is block/ore? name e.g. diamond_ore, iron_ore, chest, lava, spawner. Returns nearest coordinates + depth.', { block: 'string' }, ['block']],
   ['rejoin', 'Disconnect and rejoin the server (fresh connection, keeps inventory). Owner only.', {}, []],
   ['find_block', 'Search loaded world around you for a block type and report nearest coordinates (no moving).', { block: 'string' }, ['block']],
   ['collect_drops', 'Pick up dropped items lying around.', {}, []],
@@ -228,6 +230,25 @@ async function run (c, name, args, ctx) {
       if (!sk) return 'unknown skill; known: ' + c.selfdev.list().join(' | ')
       c.selfdev.run(sk.name, args.args || {}, ctx).then(r => c.report(`skill ${sk.name}: ${r.ok ? 'finished ' + (r.result || '') : 'failed - ' + r.reason}`))
       return 'skill started'
+    }
+    case 'quest': {
+      if (!isOwner) return 'denied: owner only'
+      const Q = require('./quest'); const g = String(args.goal || 'auto').toLowerCase()
+      c.startTask('quest ' + g, async (signal) => {
+        let r
+        if (/diamond/.test(g)) { r = await Q.auto(c, signal); if (r.ok || r.stage === 'diamonds') r = await Q.diamondRun(c, signal, { count: num(args.count, 29) }) }
+        else if (/iron/.test(g)) { const st = Q.STAGES.filter(x => /iron|coal|tools/.test(x.name)); r = { ok: true }; for (const x of st) { if (x.done(b)) continue; const rr = await x.run(c, signal); if (!rr.ok) { r = rr; break } } }
+        else r = await Q.auto(c, signal)
+        c.report('quest ' + g + ': ' + JSON.stringify(r))
+      })
+      return 'quest started: ' + g
+    }
+    case 'oracle': {
+      c.oracle.refresh(80)
+      const re = new RegExp(String(args.block || 'diamond_ore').replace(/[^a-z_|*]/gi, '').replace(/\*/g, '.*'))
+      const r = c.oracle.find(re, b.pos, { count: 8, maxDist: 250 })
+      if (!r.length) return 'nothing known matching ' + args.block + '. Known: ' + JSON.stringify(c.oracle.summary(b.pos))
+      return r.map(x => `${x.n} at ${x.p.x},${x.p.y},${x.p.z} (${Math.round(x.d)}m)`).join('; ')
     }
     case 'rejoin': if (!isOwner) return 'denied: owner only'; setTimeout(() => b.rejoin(), 800); return 'rejoining in a moment'
     case 'find_block': {
