@@ -237,7 +237,9 @@ class Containers {
           for (let s = 0; s < 36; s++) { const it = b.inventory[s]; if (it && (it.count || 1) >= need && this.ingOk(this.nm(it), ing)) { cs = s; break } }
           if (cs < 0) { err = 'missing_ingredients'; break }
           const srcItem = b.inventory[cs]; const sc = cs < 9 ? 'hotbar' : 'inventory'
-          const mv = await this.req([{ type_id: 'place', legacy_type_id: 1, count: need, source: this.src(cs), destination: { slot_type: { container_id: 'crafting_input' }, slot: g, stack_id: 0 } }], 1500)
+          const mkReq = (sid0) => [{ type_id: 'place', legacy_type_id: 1, count: need, source: sid0 ? { ...this.src(cs), stack_id: 0 } : this.src(cs), destination: { slot_type: { container_id: 'crafting_input' }, slot: g, stack_id: 0 } }]
+          let mv = await this.req(mkReq(false), 1500)
+          if (mv.status !== 'ok') { log.info(`[craft] place rejected (${JSON.stringify(mv.status)}) stack_id=${srcItem.stack_id} hasId=${srcItem.has_stack_id}; retry with 0`); mv = await this.req(mkReq(true), 1500) }
           if (mv.status !== 'ok') { err = 'server_rejected:' + mv.status; break }
           const si = mv.containers && mv.containers.find(c => c.slot_type.container_id === sc)
           const sinfo = si && si.slots.find(x => x.slot === cs)

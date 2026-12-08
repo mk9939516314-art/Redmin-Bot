@@ -66,7 +66,8 @@ async function makeItem (c, name, count, signal, depth = 0) {
   // raw gather
   const key = MINE_ALIAS[name]
   if (key || RAW[name]) {
-    const res = await c.miner.mine(key || name, need, signal)
+    let res = await c.miner.mine(key || name, need, signal)
+    for (let k = 0; k < 3 && !res.noTool && has(b, name) < count && !signal.aborted; k++) { await c.miner.pickup(signal, 10); await b.waitTicks(20); if (has(b, name) >= count) break; const more = await c.miner.mine(key || name, count - has(b, name), signal); res = { dug: (res.dug || 0) + more.dug, noTool: more.noTool }; if (!more.dug) break }
     if (res.noTool) {
       const pick = res.noTool.includes('iron') || /diamond|gold|redstone|emerald/.test(res.noTool) ? 'iron_pickaxe' : res.noTool.includes('coal') || /stone|ore/.test(res.noTool) ? (/iron|lapis|copper/.test(res.noTool) ? 'stone_pickaxe' : 'wooden_pickaxe') : 'wooden_pickaxe'
       const tier = /diamond|gold|redstone|emerald|obsidian/.test(res.noTool) ? 'iron_pickaxe' : /iron|lapis|copper/.test(res.noTool) ? 'stone_pickaxe' : 'wooden_pickaxe'
